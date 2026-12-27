@@ -1,0 +1,17 @@
+{
+  "name": "shopflow-ops",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Bảng điều hành demo cho vận hành nhiều TikTok Shop",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  },
+  "engines": {
+    "node": ">=20.6"
+  }
+}

@@ -1,0 +1,103 @@
+const iso = value => (value instanceof Date ? value : new Date(value)).toISOString();
+
+/**
+ * Coordinates one daily ShopFlow pass. Sync and Drive implementations are
+ * injected so the state machine can be tested without network or browser IO.
+ */
+export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, saveRun, now = () => new Date(), createId = () => `daily-${Date.now()}` }) {
+  for (const [name, value] of Object.entries({ syncOrders, resolveLabel, uploadLabel, saveRun })) {
+    if (typeof value !== 'function') throw new TypeError(`${name} must be a function`);
+  }
+  let inFlight = null;
+
+  async function run({ profileId, shopId, trigger = 'manual' } = {}) {
+    if (inFlight) return { ok: false, code: 'DAILY_RUN_ALREADY_ACTIVE', run: inFlight.snapshot };
+    if (!String(profileId || '').trim() || !String(shopId || '').trim()) throw new TypeError('A mapped profile and shop are required.');
+
+    const run = {
+      id: createId(), trigger, profileId, shopId, status: 'running', stage: 'Đang chuẩn bị',
+      startedAt: iso(now()), finishedAt: '', orderCount: 0, newOrderCount: 0,
+      sheetWritten: 0, labelsUploaded: 0, notifications: [], errorCode: ''
+    };
+    const active = { snapshot: run };
+    inFlight = active;
+    const save = async () => { active.snapshot = structuredClone(run); await saveRun(structuredClone(run)); };
+
+    try {
+      run.stage = 'Đang đọc đơn và cập nhật ShopFlow / Sheet';
+      await save();
+      const sync = await syncOrders({ profileId, shopId, onStage: stage => { run.stage = String(stage || run.stage); return save(); } });
+      if (!sync || sync.ok !== true || sync.status !== 'completed' || sync.sheetSync?.status !== 'written') {
+        run.status = sync?.status === 'blocked' ? 'blocked' : 'needs_review';
+        run.errorCode = String(sync?.code || sync?.error?.code || sync?.sheetSync?.code || (sync?.sheetSync?.status === 'written' ? 'ORDER_SYNC_UNCONFIRMED' : 'ORDER_OR_SHEET_RESULT_UNCERTAIN'));
+        run.notifications.push({ kind: 'needs_review', message: String(sync?.error?.message || sync?.error || sync?.sheetSync?.message || 'Chưa xác nhận chắc chắn kết quả đồng bộ đơn và Google Sheet. Đã dừng; cần đối chiếu trước khi chạy lại.') });
+        return await finish();
+      }
+
+      const newOrders = Array.isArray(sync.newOrders) ? sync.newOrders : [];
+      run.orderCount = Number(sync.preview?.orderCount || sync.preview?.orders?.length || 0);
+      run.newOrderCount = newOrders.length;
+      run.sheetWritten = Number(sync.sheetSync?.written || 0);
+      run.labelsPending = 0;
+      const targets = sync.labelOrders ?? newOrders;
+      run.stage = 'Đang kiểm tra nhãn trên TikTok và Drive';
+      await save();
+
+      for (const order of targets) {
+        let match;
+        try { match = await resolveLabel({ order, shopId, profileId, onStage: stage => { run.stage = stage; return save(); } }); }
+        catch (error) {
+          run.notifications.push({ orderId: order.orderId, kind: 'needs_review', message: `Order ${order.orderId}: không xác minh được Label (${String(error?.code || 'LABEL_LOOKUP_FAILED')}).` });
+          run.status = 'needs_review';
+          break;
+        }
+        if (match?.status === 'uploaded') continue;
+        if (match?.status === 'missing') run.labelsPending++;
+        if (match?.status !== 'available' || !match.label || !match.bytes) {
+          run.notifications.push({ orderId: order.orderId, kind: ['ambiguous','uncertain'].includes(match?.status) ? 'needs_review' : 'label_missing', message: match?.message || `Order ${order.orderId}: chưa có file Label sẵn sàng trong ShopFlow.` });
+          if (match?.status === 'ambiguous' || match?.status === 'uncertain') {
+            run.status = 'needs_review';
+            break;
+          }
+          continue;
+        }
+
+        run.stage = `Đang đưa Label Order ${order.orderId} lên Drive`;
+        await save();
+        try {
+          const uploaded = await uploadLabel({ label: match.label, bytes: match.bytes, mimeType: match.mimeType || 'application/pdf', shopId });
+          if (!uploaded?.ok) throw Object.assign(new Error('Drive chưa xác nhận chắc chắn kết quả upload.'), { code: uploaded?.code || 'DRIVE_UPLOAD_UNCONFIRMED', uncertain: true });
+          run.labelsUploaded += uploaded.duplicate ? 0 : 1;
+        } catch (error) {
+          run.status = 'needs_review';
+          run.errorCode = String(error?.code || 'DRIVE_UPLOAD_UNCERTAIN');
+          run.notifications.push({ orderId: order.orderId, kind: 'needs_review', message: `Order ${order.orderId}: kết quả Drive chưa chắc chắn. Dừng tại đây, không tự thử lại; hãy đối chiếu Drive/ShopFlow.` });
+          break;
+        }
+      }
+
+      if (run.status !== 'needs_review') run.status = run.notifications.length ? 'partial' : 'completed';
+      run.stage = run.status === 'completed' ? 'Hoàn tất' : run.status === 'partial' ? 'Hoàn tất một phần · cần xem thông báo' : 'Đã dừng · cần đối chiếu';
+      return await finish();
+    } catch (error) {
+      run.status = 'needs_review';
+      run.stage = 'Đã dừng · cần đối chiếu';
+      run.errorCode = String(error?.code || 'DAILY_RUN_UNCERTAIN');
+      run.notifications.push({ kind: 'needs_review', message: 'Lượt chạy dừng do lỗi; không tự chạy lại vì chưa xác định được toàn bộ kết quả.' });
+      return await finish();
+    } finally {
+      inFlight = null;
+    }
+
+    async function finish() {
+      run.finishedAt = iso(now());
+      if (run.status === 'completed') {
+        run.notifications.push({kind:'completed', message:`Đã xong · ${run.newOrderCount} đơn mới · Sheet ${run.sheetWritten} dòng · Drive ${run.labelsUploaded} nhãn mới.`});
+      }
+      await save();
+      return { ok: run.status === 'completed' || run.status === 'partial', run: structuredClone(run) };
+    }
+  }
+
+  return { run, isRunning: () => Boolean(inFlight) };
+}

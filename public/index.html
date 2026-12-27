@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f6f3">
+  <title>ShopFlow — Điều hành TikTok Shop</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/ops.css?v=20261205-daily-ops">
+  <script defer src="/ideas.js"></script>
+  <script defer src="/ops.js?v=20261226-label-pdf"></script>
+  <script defer src="/app.js?v=20261226-public-updater"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#overview" aria-label="ShopFlow tổng quan">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span class="brand-name">shopflow<span>ops</span></span>
+      </a>
+      <div class="workspace-switcher">
+        <span class="workspace-avatar">S</span>
+        <span class="workspace-copy"><strong>ShopFlow Workspace</strong><small>Workspace vận hành</small></span>
+        <span class="chevron">⌄</span>
+      </div>
+      <nav id="nav" aria-label="Điều hướng chính"></nav>
+      <div class="sidebar-bottom">
+        <div class="demo-note" id="workspace-mode-note"><span class="pulse-dot"></span><span><strong id="workspace-mode-title">Đang kết nối…</strong><small id="workspace-mode-detail">Đang tải trạng thái workspace</small></span></div>
+        <div class="profile-row"><span class="profile-avatar">AD</span><span class="profile-copy"><strong>Admin demo</strong><small>Quản trị workspace</small></span><button class="icon-button" aria-label="Tùy chọn tài khoản" data-action="go-settings">⋯</button></div>
+      </div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button menu-toggle" aria-label="Mở menu" data-action="toggle-menu">☰</button>
+          <div class="breadcrumbs"><span>Workspace</span><span class="crumb-sep">/</span><strong id="crumb-current">Tổng quan</strong></div>
+        </div>
+        <div class="topbar-right">
+          <span class="live-indicator" id="workspace-mode-indicator"><i></i><span id="workspace-mode-indicator-text">Đang tải trạng thái</span></span>
+          <button class="icon-button help-button" aria-label="Xem tình trạng tích hợp" data-action="open-integrations">?</button>
+          <button class="profile-chip" data-action="go-settings"><span class="profile-avatar small">AD</span><span>Admin demo</span><span class="chevron">⌄</span></button>
+        </div>
+      </header>
+      <section class="context-bar" aria-label="Bộ lọc workspace">
+        <label class="filter-control"><span class="filter-icon">⌂</span><select id="global-shop" aria-label="Lọc theo shop"></select></label>
+        <label class="filter-control"><span class="filter-icon">◷</span><select id="global-period" aria-label="Khoảng thời gian"><option value="7d">7 ngày gần nhất</option><option value="30d">30 ngày gần nhất</option><option value="today">Hôm nay</option></select></label>
+        <label class="filter-control owner-control"><span class="filter-icon">♙</span><select id="global-owner" aria-label="Người phụ trách"><option value="all">Tất cả nhân viên</option><option>Linh Nguyễn</option><option>Minh Trần</option><option>An Phạm</option><option>Chưa phân công</option></select></label>
+        <div class="context-spacer"></div>
+        <div class="sync-caption"><span class="sync-dot"></span><span id="sync-caption">Cập nhật vừa xong</span><button class="icon-button sync-button" aria-label="Làm mới dữ liệu demo" data-action="refresh">↻</button></div>
+      </section>
+      <div class="page-heading">
+        <div><p class="eyebrow" id="page-eyebrow">TRUNG TÂM ĐIỀU HÀNH</p><h1 id="page-title">Tổng quan</h1><p id="page-subtitle" class="page-subtitle">Nắm các việc quan trọng của ca vận hành hôm nay.</p></div>
+        <div id="page-actions" class="page-actions"></div>
+      </div>
+      <section id="app" class="page-content" aria-live="polite"></section>
+      <footer class="page-footer"><span>ShopFlow Ops <span class="footer-version">MVP 0.2.0</span></span><span>Demo nội bộ · Không chứa dữ liệu người mua thật</span></footer>
+    </main>
+  </div>
+  <div id="drawer-root"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+</body>
+</html>

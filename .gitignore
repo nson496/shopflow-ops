@@ -1,0 +1,15 @@
+node_modules/
+.env
+data/
+data/google-token.enc
+data/google-token.enc.tmp
+data/google-token.json
+data/order-sheet-write-journal.json
+data/order-sheet-write-journal.json.lock
+data/order-sheet-write-journal.json.*.tmp
+data/state.json
+data/secrets.json
+data/product-images/
+data/manual-labels/
+exports/
+*.log
