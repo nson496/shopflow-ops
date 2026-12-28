@@ -11,7 +11,11 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 npm start
 ```
 
-Open <http://127.0.0.1:4173>. The default bind address is localhost. Set `HOST` and `PORT` in `.env` if needed. Do not put secrets in `public/`, browser code, logs, or source control.
+Open <http://127.0.0.1:4174>. The default bind address is localhost. Set `HOST` and `PORT` in `.env` if needed. Do not put secrets in `public/`, browser code, logs, or source control.
+
+## Windows desktop window
+
+Download the one-file installer from the [latest public GitHub Release](https://github.com/nson496/shopflow-ops/releases/latest). It installs the bundled Node runtime and app under `%LOCALAPPDATA%\ShopFlowOps`, starts the local server, and opens ShopFlow in a dedicated Cốc Cốc/Chrome/Edge app window without tabs or an address bar. A fresh install starts with an empty workspace and the default configuration keys in a local `.env`; credentials and shop data are never bundled. Reinstalling in the same folder keeps the existing `.env`, `data/`, and `exports/`.
 
 ## Public GitHub updates
 
@@ -55,7 +59,7 @@ The sandbox starts with seed demo records because `data/` and `.env` were not co
 
 ## Seller Center local simulator
 
-Open <http://127.0.0.1:4173/seller-center-demo> to inspect the fake Seller Center. Its data is isolated in `data/seller-center-demo.json`; the existing `data/state.json` remains the ShopFlow workspace database. The simulator contains masked sample orders, an explicit two-order package suggestion, sample Inbox conversations, and listings/Labels produced by ShopFlow demo actions.
+Open <http://127.0.0.1:4174/seller-center-demo> to inspect the fake Seller Center. Its data is isolated in `data/seller-center-demo.json`; the existing `data/state.json` remains the ShopFlow workspace database. The simulator contains masked sample orders, an explicit two-order package suggestion, sample Inbox conversations, and listings/Labels produced by ShopFlow demo actions.
 
 The **Automation Center** starts Orders and Inbox preview workflows for one explicitly selected, correctly mapped shop/Profile. Jobs share the sequential local-simulator queue; the panel shows the current profile, shop, step, progress, and errors. Pause, resume, stop-profile, and stop-all act on the workflow runner. A run closes only the simulator profile it opened. Stop-all waits for safe completion and profile close before showing a terminal status.
 
@@ -196,7 +200,7 @@ The order-writer implementation is prepared behind a separate default-off `GOOGL
 Set `GOOGLE_REDIRECT_URI` to the exact callback registered in Google Cloud, normally:
 
 ```text
-http://127.0.0.1:4173/api/integrations/google/callback
+http://127.0.0.1:4174/api/integrations/google/callback
 ```
 
 In the **ShopFlow Internal** Google Cloud project, open **Google Auth Platform → Clients**, create an OAuth client of type **Web application**, and add that callback as an authorized redirect URI. Google requires an exact URI match. Put the resulting `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` directly into the local backend `.env`; never paste the secret into chat or `public/`. Enable the Sheets and Drive APIs needed by this app, then connect the Google account in ShopFlow Settings and run **Kiểm tra kết nối · chỉ đọc**. The app requests Sheets and `drive.file`; an existing Drive folder may not be available under `drive.file` until the account grants that specific folder to the app. Keep the narrower scope and resolve folder access explicitly. See the [Google OAuth web-server guide](https://developers.google.com/identity/protocols/oauth2/web-server) and [Drive scope guide](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
