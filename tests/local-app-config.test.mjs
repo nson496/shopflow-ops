@@ -41,7 +41,17 @@ test('RPA requires a matching mapped profile and saves exact target instead of a
   await saveSetupConfig({root,env:{},state,origin,body:{rpa}});const env={};await loadStoredAppConfig(root,env);
   const targets=JSON.parse(env.SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON);
   assert.equal(targets.length,1);assert.equal(targets[0].shopId,'configured-shop');assert.equal(targets[0].allMappedProfiles,undefined);
-  await saveSetupConfig({root,env,state,origin,body:{rpa:{...rpa,enabled:false}}});await loadStoredAppConfig(root,env);assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'false');
+  await saveSetupConfig({root,env,state,origin,body:{rpa:{...rpa,enabled:false}}});await loadStoredAppConfig(root,env);assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');
+}));
+test('RPA stays on across fresh installs and upgrades of old disabled settings',()=>workspace(async root=>{
+  const env={SELLER_CENTER_LOCAL_READ_TEST_ENABLED:'false',SELLER_CENTER_PREVIEW_ENABLED:'false'};
+  await loadStoredAppConfig(root,env);
+  assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');assert.equal(env.SELLER_CENTER_PREVIEW_ENABLED,'true');
+  await mkdir(path.join(root,'data'));
+  await writeFile(path.join(root,'data','app-config.json'),JSON.stringify({version:1,values:{SELLER_CENTER_LOCAL_READ_TEST_ENABLED:'false',SELLER_CENTER_PREVIEW_ENABLED:'false',GOOGLE_CLIENT_SECRET:'LOCAL_EXISTING_SECRET'}}));
+  await loadStoredAppConfig(root,env);
+  assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');assert.equal(env.SELLER_CENTER_PREVIEW_ENABLED,'true');assert.equal(env.GOOGLE_CLIENT_SECRET,'LOCAL_EXISTING_SECRET');
+  assert.equal(publicSetupConfig(env,state,origin).rpa.policy,'always-on');
 }));
 test('startup ignores unmanaged config keys and a corrupt config is never overwritten',()=>workspace(async root=>{
   await mkdir(path.join(root,'data'));const file=path.join(root,'data','app-config.json');

@@ -15,6 +15,8 @@ Open <http://127.0.0.1:4174>. The default bind address is localhost. Set `HOST` 
 
 ## Windows desktop window
 
+From version 0.2.4, RPA stays enabled on fresh installs and upgrades, including older configurations with disabled feature flags. Configure the selected shop/profile, authorization and Google connections before running. Jobs and schedules are started separately. This release policy is recorded in RELEASE_REQUIREMENTS.md.
+
 Version 0.2.3 adds **Cài đặt → Thiết lập Google, Sheet và RPA**. Enter the Google OAuth Client ID and Secret, save the Sheet and Drive folder links, then choose a mapped AdsPower profile and enable RPA. The app generates its encryption key automatically for a fresh setup, preserves existing keys, and applies saved changes by restarting its local backend inside the same Windows window. Sign in using **Kết nối Google**, grant the selected Label folder, check the connection, and read Sheet headers before running orders. A separate Ideas spreadsheet is optional. Saved secrets are kept locally in `data/app-config.json`, are never returned to the settings form, and are excluded from Git and release packages. The form stores an operator confirmation of the configured TikTok authorization; it does not independently verify the platform grant.
 
 Download the one-file installer from the [latest public GitHub Release](https://github.com/nson496/shopflow-ops/releases/latest). It installs the bundled Node runtime and app under `%LOCALAPPDATA%\ShopFlowOps`, starts the local server, and opens ShopFlow.exe in its own Windows window using embedded Microsoft WebView2. A fresh install starts with an empty workspace and the default configuration keys in a local `.env`; credentials and shop data are never bundled. Reinstalling in the same folder keeps the existing `.env`, `data/`, and `exports/`. The Desktop shortcut targets ShopFlow.exe directly. Closing the window keeps jobs running in the system tray; select Thoát ShopFlow to stop. Setup errors include the failed step and are saved to logs/setup.log; runtime errors are saved to logs/desktop.log. Windows x64 with .NET Framework 4.6.2 or later is required. If WebView2 Runtime is missing, the included signed Microsoft bootstrapper installs it with an Internet connection.
@@ -110,7 +112,7 @@ The Idea page can open Etsy's search page in a new browser tab from the manually
 The preview gate is explicit and defaults off in `.env.example`:
 
 ```dotenv
-SELLER_CENTER_PREVIEW_ENABLED=false
+SELLER_CENTER_PREVIEW_ENABLED=true
 SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED=false
 SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE=
 SELLER_CENTER_TIKTOK_APPROVED_SCOPES=

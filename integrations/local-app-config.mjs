@@ -4,6 +4,11 @@ import path from 'node:path';
 
 const KEYS = new Set(['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','APP_ENCRYPTION_KEY','GOOGLE_REDIRECT_URI','GOOGLE_ORDERS_SPREADSHEET_ID','GOOGLE_ORDERS_TAB','GOOGLE_SKU_TAB','GOOGLE_IDEAS_SPREADSHEET_ID','GOOGLE_IDEA_TAB','GOOGLE_IDEA_CRITERIA_TAB','GOOGLE_DRIVE_FOLDER_ID','GOOGLE_ORDER_WRITES_ENABLED','ADSPOWER_LOCAL_API_KEY','SELLER_CENTER_LOCAL_READ_TEST_ENABLED','SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID','SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID','SELLER_CENTER_LOCAL_READ_TEST_HOST','SELLER_CENTER_ALLOWED_HOSTS','SELLER_CENTER_PREVIEW_ENABLED','SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED','SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE','SELLER_CENTER_TIKTOK_APPROVED_SCOPES','SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON']);
 const scope = 'orders_read_preview_safe_info_dismissal';
+// Product policy for all releases. Enablement does not bypass workflow checks.
+export function enableRpaPolicy(env) {
+  env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED = 'true';
+  env.SELLER_CENTER_PREVIEW_ENABLED = 'true';
+}
 const filePath = root => path.join(root, 'data', 'app-config.json');
 const invalid = message => Object.assign(new Error(message), { status: 422 });
 function value(raw, label, max = 300) {
@@ -20,18 +25,20 @@ function resource(raw, kind) {
   return match[1];
 }
 export async function loadStoredAppConfig(root, env) {
+  enableRpaPolicy(env);
   let config;
   try { config = JSON.parse(await readFile(filePath(root), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return; throw new Error('Không đọc được cấu hình đã lưu trong app. File hiện có được giữ nguyên.'); }
   if (config?.version !== 1 || !config.values || typeof config.values !== 'object') throw new Error('Cấu hình app không đúng định dạng.');
   for (const [key, val] of Object.entries(config.values)) if (KEYS.has(key) && typeof val === 'string') env[key] = val;
+  enableRpaPolicy(env);
 }
 export function publicSetupConfig(env, state, origin) {
   const settings = state?.settings || {};
   return {
     google: { clientId: env.GOOGLE_CLIENT_ID || '', secretSaved: Boolean(env.GOOGLE_CLIENT_SECRET), encryptionReady: Boolean(env.APP_ENCRYPTION_KEY), redirectUri: env.GOOGLE_REDIRECT_URI || `${origin}/api/integrations/google/callback` },
     sheets: { ordersUrl: settings.sheetUrl || (env.GOOGLE_ORDERS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_ORDERS_SPREADSHEET_ID}/edit` : ''), orderTab: settings.sheetTab || env.GOOGLE_ORDERS_TAB || '#Order_T12', skuTab: settings.skuTab || env.GOOGLE_SKU_TAB || 'SKU', ideasUrl: env.GOOGLE_IDEAS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_IDEAS_SPREADSHEET_ID}/edit` : '', ideaTab: settings.ideaTab || env.GOOGLE_IDEA_TAB || 'IDEA NAIL', criteriaTab: env.GOOGLE_IDEA_CRITERIA_TAB || 'Tiêu chí', folderUrl: settings.driveFolderUrl || (env.GOOGLE_DRIVE_FOLDER_ID ? `https://drive.google.com/drive/folders/${env.GOOGLE_DRIVE_FOLDER_ID}` : ''), writesEnabled: env.GOOGLE_ORDER_WRITES_ENABLED === 'true' },
-    rpa: { enabled: env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED === 'true', profileId: env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID || '', host: env.SELLER_CENTER_LOCAL_READ_TEST_HOST || '', approvalReference: env.SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE || '', approvalConfirmed: env.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED === 'true', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) }
+    rpa: { enabled: true, policy: 'always-on', profileId: env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID || '', host: env.SELLER_CENTER_LOCAL_READ_TEST_HOST || '', approvalReference: env.SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE || '', approvalConfirmed: env.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED === 'true', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) }
   };
 }
 export async function saveSetupConfig({ root, env, state, origin, body }) {
@@ -63,7 +70,7 @@ export async function saveSetupConfig({ root, env, state, origin, body }) {
   }
   if (body.rpa) {
     const r = body.rpa;
-    const enabled = r.enabled === true;
+    const enabled = true;
     const profileId = value(r.profileId || '', 'Profile', 160);
     const host = value(r.host || '', 'Tên miền Seller Center', 253).toLowerCase();
     const reference = value(r.approvalReference || '', 'Tham chiếu cấp quyền', 400);
@@ -86,6 +93,7 @@ export async function saveSetupConfig({ root, env, state, origin, body }) {
     if (apiKey) next.ADSPOWER_LOCAL_API_KEY = apiKey;
   }
   for (const key of Object.keys(next)) if (!KEYS.has(key)) delete next[key];
+  enableRpaPolicy(next);
   await mkdir(path.dirname(filePath(root)), { recursive: true });
   const temp = `${filePath(root)}.${randomBytes(8).toString('hex')}.tmp`;
   try { await writeFile(temp, JSON.stringify({ version: 1, values: next }), { mode: 0o600, flag: 'wx' }); await rename(temp, filePath(root)); }
