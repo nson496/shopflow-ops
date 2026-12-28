@@ -116,7 +116,8 @@ function integrationModeText(status) {
   if (mode === 'connected') return ['Đã OAuth · cần kiểm tra', 'blue'];
   if (mode === 'configured') return ['Đã cấu hình · chưa kết nối', 'blue'];
   if (mode === 'error') return ['Cần xử lý', 'red'];
-  return ['Demo', 'gray'];
+  if (mode === 'disabled') return ['Chưa bật', 'gray'];
+  return [store().demoMode ? 'Demo' : 'Chưa cấu hình', 'gray'];
 }
 function integrationRows() {
   const items = [

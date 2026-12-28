@@ -736,7 +736,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
   }
   const demoOnlyPath=pathname.startsWith('/api/demo/')||pathname.startsWith('/api/automation/demo/')||pathname==='/api/automation/orders/dry-run'||pathname.startsWith('/seller-center-demo');
   if(!DEMO_MODE&&demoOnlyPath)return send(res,404,{code:'DEMO_MODE_DISABLED',error:'Chế độ simulator đang tắt. Chọn APP_MODE=demo chỉ khi cần kiểm thử dữ liệu giả lập.'});
-  if(req.method==='GET'&&pathname==='/api/health')return send(res,200,{ok:true,mode:DEMO_MODE?'demo':'setup',time:now()});
+  if(req.method==='GET'&&pathname==='/api/health')return send(res,200,{ok:true,mode:DEMO_MODE?'demo':'setup',desktopInstance:process.env.SHOPFLOW_DESKTOP_INSTANCE||'',time:now()});
   if(req.method==='GET'&&pathname==='/api/app/update')return send(res,200,await appUpdater.check(),{'cache-control':'no-store'});
   if(req.method==='POST'&&pathname==='/api/app/update/apply'){
     const origin=req.headers.origin;

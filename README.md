@@ -15,7 +15,7 @@ Open <http://127.0.0.1:4174>. The default bind address is localhost. Set `HOST` 
 
 ## Windows desktop window
 
-Download the one-file installer from the [latest public GitHub Release](https://github.com/nson496/shopflow-ops/releases/latest). It installs the bundled Node runtime and app under `%LOCALAPPDATA%\ShopFlowOps`, starts the local server, and opens ShopFlow in a dedicated Cốc Cốc/Chrome/Edge app window without tabs or an address bar. A fresh install starts with an empty workspace and the default configuration keys in a local `.env`; credentials and shop data are never bundled. Reinstalling in the same folder keeps the existing `.env`, `data/`, and `exports/`.
+Download the one-file installer from the [latest public GitHub Release](https://github.com/nson496/shopflow-ops/releases/latest). It installs the bundled Node runtime and app under `%LOCALAPPDATA%\ShopFlowOps`, starts the local server, and opens ShopFlow.exe in its own Windows window using embedded Microsoft WebView2. A fresh install starts with an empty workspace and the default configuration keys in a local `.env`; credentials and shop data are never bundled. Reinstalling in the same folder keeps the existing `.env`, `data/`, and `exports/`. The Desktop shortcut targets ShopFlow.exe directly. Closing the window keeps jobs running in the system tray; select Thoát ShopFlow to stop. Setup errors include the failed step and are saved to logs/setup.log; runtime errors are saved to logs/desktop.log. Windows x64 with .NET Framework 4.6.2 or later is required. If WebView2 Runtime is missing, the included signed Microsoft bootstrapper installs it with an Internet connection.
 
 ## Public GitHub updates
 

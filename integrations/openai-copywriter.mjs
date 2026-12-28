@@ -24,7 +24,7 @@ export function createCopywriterAdapter(env = process.env, fetchImpl = fetch) {
       connected: Boolean(lastSuccessAt && !lastError),
       mode: !configured ? 'demo' : lastError ? 'error' : lastSuccessAt ? 'live' : 'configured',
       model: configured ? model : '', lastSuccessAt, lastError,
-      message: !configured ? 'Demo · chưa cấu hình AI.' : lastError || (lastSuccessAt ? 'Đang kết nối thật · cần nhân viên duyệt nội dung.' : 'Đã cấu hình · chưa xác minh bằng yêu cầu API.')
+      message: !configured ? 'Chưa cấu hình AI.' : lastError || (lastSuccessAt ? 'Đang kết nối thật · cần nhân viên duyệt nội dung.' : 'Đã cấu hình · chưa xác minh bằng yêu cầu API.')
     };
   }
 

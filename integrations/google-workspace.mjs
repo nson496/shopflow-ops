@@ -99,7 +99,7 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
     const configured=Boolean(config.clientId&&config.clientSecret&&config.encryptionKey);
     const missingConfiguration=[!config.clientId&&'GOOGLE_CLIENT_ID',!config.clientSecret&&'GOOGLE_CLIENT_SECRET',!config.encryptionKey&&'APP_ENCRYPTION_KEY',!config.driveFolderId&&'GOOGLE_DRIVE_FOLDER_ID'].filter(Boolean);
     const connected=Boolean(auth.refreshToken&&!auth.needsReconnect);
-    let state='demo',mode='demo',message='Demo · chưa cấu hình Google OAuth ở backend.';
+    let state='demo',mode='demo',message='Chưa cấu hình Google OAuth ở backend.';
     if(!configured){if(config.clientId||config.clientSecret||env.APP_ENCRYPTION_KEY){state='configuration_error';mode='demo';message='Thiếu Client ID, Client Secret hoặc khóa mã hóa 32 byte; Google chưa được bật.';}}
     else if(lastError){state='error';mode=connected?'connected':'configured';message=lastError;}
     else if(connected){state=lastCheck?.sheets?.ok?'live':'connected';mode=lastCheck?.sheets?.ok?'live':'connected';message=lastCheck?.sheets?.ok?'OAuth và đọc Google Sheets đã kiểm tra thành công.':'OAuth đã cấp quyền; hãy kiểm tra khả năng đọc Sheet/Drive.';}
