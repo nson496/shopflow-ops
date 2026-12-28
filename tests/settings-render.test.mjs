@@ -18,13 +18,13 @@ test('settings page renders with an empty setup workspace state', async () => {
   const start = source.indexOf('function settingsPage(){');
   const end = source.indexOf('function orderDrawer(', start);
   assert.ok(start >= 0 && end > start, 'settings renderer and its helpers must be present');
-  const renderSettings = new Function('store', 'esc', 'EXPORT_FIELDS', 'FIELD_KEY', `${source.slice(start, end)}; return settingsPage();`);
+  const renderSettings = new Function('store', 'esc', 'EXPORT_FIELDS', 'FIELD_KEY', 'appUpdateCard', `${source.slice(start, end)}; return settingsPage();`);
   const state = {
     settings: { headers: [], mapping: {} },
     integrations: { google: {}, browserSession: {}, sellerCenterPreview: {}, adspower: {} },
     audit: []
   };
-  const html = renderSettings(() => state, value => String(value ?? ''), [], {});
+  const html = renderSettings(() => state, value => String(value ?? ''), [], {}, () => '');
   assert.match(html, /Kết nối Google/);
   assert.match(html, /AdsPower browser/);
   assert.match(html, /Lịch sử thao tác workspace/);
@@ -88,7 +88,8 @@ test('HTML, JavaScript, and CSS are served without stale browser caching', async
   const source = await readFile(path.join(projectRoot, 'server.mjs'), 'utf8');
   assert.match(source, /\['\.html','\.js','\.css'\]\.includes\(ext\)\?'no-cache'/);
   const html = await readFile(path.join(projectRoot, 'public', 'index.html'), 'utf8');
-  assert.match(html, /src="\/app\.js\?v=20261205-settings-render-fix"/);
+  assert.match(html, /src="\/app\.js\?v=[^"]+"/);
+  assert.match(html, /src="\/setup\.js\?v=[^"]+"/);
   assert.match(html, /src="\/ops\.js\?v=20261226-label-pdf"/);
 });
 

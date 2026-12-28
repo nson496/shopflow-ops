@@ -1,6 +1,6 @@
 {
   "name": "shopflow-ops",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Bảng điều hành demo cho vận hành nhiều TikTok Shop",
   "type": "module",

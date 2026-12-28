@@ -38,6 +38,7 @@ import { findExactOrderLinkMatches } from './integrations/sku-order-history.mjs'
 import { createFileOrderWriteJournal } from './integrations/order-sheet-write-journal.mjs';
 import { cleanDemoState, createSetupState } from './integrations/clean-demo-state.mjs';
 import { createAppUpdater } from './integrations/app-updater.mjs';
+import { loadStoredAppConfig, publicSetupConfig, saveSetupConfig } from './integrations/local-app-config.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const appUpdater = createAppUpdater({ root: ROOT, owner: 'nson496', repo: 'shopflow-ops', branch: 'main' });
@@ -53,6 +54,10 @@ function loadLocalEnv() {
   } catch {}
 }
 loadLocalEnv();
+await loadStoredAppConfig(ROOT, process.env);
+const configBootId = randomBytes(16).toString('hex');
+let setupSaving = false;
+let setupRestartPending = false;
 const DATA_DIR = path.join(ROOT, 'data');
 const MEDIA_DIR = path.join(DATA_DIR, 'product-images');
 const LABEL_DIR = path.join(DATA_DIR, 'manual-labels');
@@ -65,6 +70,7 @@ const GOOGLE_IDEAS_ID = process.env.GOOGLE_IDEAS_SPREADSHEET_ID || '';
 const GOOGLE_DRIVE_FOLDER_ID = process.env.GOOGLE_DRIVE_FOLDER_ID || '';
 const GOOGLE_ORDER_WRITES_ENABLED = String(process.env.GOOGLE_ORDER_WRITES_ENABLED || '').trim().toLowerCase() === 'true';
 const PORT = Number(process.env.PORT || 4173);
+if(process.env.SHOPFLOW_DESKTOP_INSTANCE)process.env.GOOGLE_REDIRECT_URI=`http://127.0.0.1:${PORT}/api/integrations/google/callback`;
 const HOST = process.env.HOST || '127.0.0.1';
 const normalizedHost = HOST.trim().toLowerCase();
 if (!['127.0.0.1', 'localhost', '::1'].includes(normalizedHost)) {
@@ -721,7 +727,7 @@ async function runDailyOpsOnce(trigger='manual'){
   return dailyOpsRunner.run({profileId:readiness.profileId,shopId:readiness.shopId,trigger});
 }
 async function runDailyOpsSchedulerTick(){
-  if(dailySchedulerTickActive||!state?.dailyOps?.schedule?.enabled)return;
+  if(setupSaving||setupRestartPending||dailySchedulerTickActive||!state?.dailyOps?.schedule?.enabled)return;
   const schedule=state.dailyOps.schedule,clock=vietnamDateAndTime();
   if(clock.time<schedule.time||schedule.lastStartedDate===clock.date)return;
   if(state.dailyOps.latestRun?.status==='needs_review'&&!state.dailyOps.latestRun.reviewAcknowledgedAt)return;
@@ -729,6 +735,44 @@ async function runDailyOpsSchedulerTick(){
   try{await runDailyOpsOnce('schedule');}finally{dailySchedulerTickActive=false;}
 }
 async function route(req,res){const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);const pathname=url.pathname;
+  if(pathname === '/api/app/setup') {
+    if (!['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return send(res,403,{error:'Chỉ cấu hình từ app trên máy này.'});
+    if(req.method === 'GET') return send(res,200,{...publicSetupConfig(process.env,state,url.origin),bootId:configBootId},{'cache-control':'no-store'});
+    if(req.method === 'POST') {
+      if(req.headers.origin !== url.origin || req.headers['sec-fetch-site'] === 'cross-site' || !String(req.headers['content-type']||'').startsWith('application/json')) return send(res,403,{error:'Lưu cấu hình từ cửa sổ ShopFlow trên máy này.'});
+      if(setupSaving || setupRestartPending) return send(res,409,{error:'Đang áp dụng cấu hình. Chờ app kết nối lại.'});
+      if(dailySchedulerTickActive || state.dailyOps?.latestRun?.status === 'running' || sellerCenterPreviewQueue.status().active || state.adsPower?.jobs?.some(job=>['opening','running','closing'].includes(job.status))) return send(res,409,{error:'Chờ lượt chạy hiện tại kết thúc trước khi đổi cấu hình.'});
+      setupSaving = true;
+      try {
+        const body = await bodyJson(req,24_000);
+        const next = await saveSetupConfig({root:ROOT,env:process.env,state,origin:url.origin,body});
+        if(body.sheets) {
+          const sheetUrl = next.GOOGLE_ORDERS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${next.GOOGLE_ORDERS_SPREADSHEET_ID}/edit` : '';
+          if(state.settings.sheetUrl !== sheetUrl || state.settings.sheetTab !== next.GOOGLE_ORDERS_TAB) { state.settings.headers=[];state.settings.mapping={};state.settings.headerInfo=null;state.settings.headersReference=null; }
+          Object.assign(state.settings,{sheetUrl,sheetTab:next.GOOGLE_ORDERS_TAB,skuTab:next.GOOGLE_SKU_TAB,ideaTab:next.GOOGLE_IDEA_TAB,ideaCriteriaTab:next.GOOGLE_IDEA_CRITERIA_TAB,driveFolderUrl:next.GOOGLE_DRIVE_FOLDER_ID?`https://drive.google.com/drive/folders/${next.GOOGLE_DRIVE_FOLDER_ID}`:'',googleResourceOverrides:'ui'});
+        }
+        audit('Lưu cấu hình app','Đã cập nhật cài đặt trên máy; không ghi key vào nhật ký.');
+        await persist();
+        setupRestartPending = true;
+        send(res,200,{saved:true,restartRequired:true,bootId:configBootId},{'cache-control':'no-store'});
+        setTimeout(()=>{
+          clearInterval(dailyOpsSchedulerTimer); clearInterval(ephemeralPurgeTimer);
+          server.close(()=>{
+            if(process.env.SHOPFLOW_DESKTOP_RESTART_SUPPORTED==='true') process.exit(42);
+            else {
+              const child=spawn(process.execPath,['server.mjs'],{cwd:ROOT,env:process.env,detached:true,stdio:'ignore',windowsHide:true});
+              child.once('spawn',()=>process.exit(0)); child.once('error',()=>process.exit(1)); child.unref();
+            }
+          });
+          server.closeAllConnections?.();
+        },600);
+      } catch(error) { return send(res,error.status||422,{error:error.status?error.message:'Không lưu được cấu hình. Kiểm tra nội dung và quyền ghi trên máy.'}); }
+      finally { setupSaving = false; }
+      return;
+    }
+    return send(res,405,{error:'Phương thức không được hỗ trợ.'});
+  }
+  if(req.method==='POST'&&(setupSaving||setupRestartPending))return send(res,409,{error:'App đang áp dụng cấu hình. Chờ kết nối lại trước khi chạy.'});
   if(req.method==='POST'&&(GOOGLE_ORDER_WRITES_ENABLED||pathname==='/api/integrations/google/pick-label-folder')){
     const origin=req.headers.origin;
     if((origin&&origin!==url.origin)||req.headers['sec-fetch-site']==='cross-site'||!['127.0.0.1','localhost','[::1]'].includes(url.hostname))
@@ -736,7 +780,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
   }
   const demoOnlyPath=pathname.startsWith('/api/demo/')||pathname.startsWith('/api/automation/demo/')||pathname==='/api/automation/orders/dry-run'||pathname.startsWith('/seller-center-demo');
   if(!DEMO_MODE&&demoOnlyPath)return send(res,404,{code:'DEMO_MODE_DISABLED',error:'Chế độ simulator đang tắt. Chọn APP_MODE=demo chỉ khi cần kiểm thử dữ liệu giả lập.'});
-  if(req.method==='GET'&&pathname==='/api/health')return send(res,200,{ok:true,mode:DEMO_MODE?'demo':'setup',desktopInstance:process.env.SHOPFLOW_DESKTOP_INSTANCE||'',time:now()});
+  if(req.method==='GET'&&pathname==='/api/health')return send(res,200,{ok:true,mode:DEMO_MODE?'demo':'setup',bootId:configBootId,desktopInstance:process.env.SHOPFLOW_DESKTOP_INSTANCE||'',time:now()});
   if(req.method==='GET'&&pathname==='/api/app/update')return send(res,200,await appUpdater.check(),{'cache-control':'no-store'});
   if(req.method==='POST'&&pathname==='/api/app/update/apply'){
     const origin=req.headers.origin;

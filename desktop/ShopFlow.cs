@@ -15,6 +15,7 @@ internal sealed class ShopFlowWindow : Form
     private readonly WebView2 view = new WebView2();
     private readonly Label loading = new Label();
     private Process server;
+    private readonly Timer restartTimer = new Timer { Interval = 400 };
     private NotifyIcon tray;
     private bool quitting;
     private string origin;
@@ -61,7 +62,7 @@ internal sealed class ShopFlowWindow : Form
                 e.Cancel = true; Hide(); tray.ShowBalloonTip(2500, "ShopFlow Ops", "App tiếp tục chạy dưới khay hệ thống. Chọn Thoát ShopFlow để dừng.", ToolTipIcon.Info);
             }
         };
-        FormClosed += delegate { tray.Dispose(); StopServer(); };
+        FormClosed += delegate { restartTimer.Stop(); restartTimer.Dispose(); tray.Dispose(); StopServer(); };
         Shown += async delegate { await InitializeApp(); };
     }
 
@@ -82,10 +83,13 @@ internal sealed class ShopFlowWindow : Form
             start.EnvironmentVariables["PORT"] = port.ToString();
             start.EnvironmentVariables["APP_MODE"] = "live";
             start.EnvironmentVariables["SHOPFLOW_DESKTOP_INSTANCE"] = instance;
-            server = new Process { StartInfo = start };
-            server.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
-            server.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
-            server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
+            start.EnvironmentVariables["SHOPFLOW_DESKTOP_RESTART_SUPPORTED"] = "true";
+            StartBackend(start);
+            restartTimer.Tick += delegate {
+                try { if (server.HasExited && server.ExitCode == 42) StartBackend(start); }
+                catch (Exception restartError) { restartTimer.Stop(); Log(restartError.ToString()); loading.Text = "Đã lưu cấu hình. Hãy thoát và mở lại ShopFlow."; loading.Show(); loading.BringToFront(); }
+            };
+            restartTimer.Start();
             bool ready = false;
             for (int attempt = 0; attempt < 80; attempt++) {
                 if (server.HasExited) throw new Exception("Server đã dừng. Xem logs\\desktop.log.");
@@ -154,6 +158,14 @@ internal sealed class ShopFlowWindow : Form
     }
 
     private readonly object logLock = new object();
+    private void StartBackend(ProcessStartInfo start)
+    {
+        if(server != null) server.Dispose();
+        server = new Process { StartInfo = start };
+        server.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
+        server.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
+        server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
+    }
     private void Log(string text)
     {
         try { lock (logLock) File.AppendAllText(Path.Combine(root, "logs", "desktop.log"), DateTime.UtcNow.ToString("o") + " " + text + Environment.NewLine); } catch { }

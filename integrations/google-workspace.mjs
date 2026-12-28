@@ -348,7 +348,7 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
   async function checkConnection({ordersSpreadsheetId=config.ordersSpreadsheetId,orderTab=config.orderTab,skuTab=config.skuTab,ideasSpreadsheetId=config.ideasSpreadsheetId,ideaCriteriaTab=config.ideaCriteriaTab,ideaTab=config.ideaTab,driveFolderId=config.driveFolderId}={}){
     const report={checkedAt:new Date().toISOString(),ok:false,sheets:{ok:false,resources:[]},drive:{ok:false,folderId:driveFolderId,error:'Chưa kiểm tra.'}};
     try{await getAccessToken();}catch(error){lastError=error.message;lastErrorCode=error.code||'GOOGLE_AUTH_ERROR';report.error=lastError;lastCheck=report;return {ok:false,report,status:status()};}
-    const checks=[['Đơn hàng',ordersSpreadsheetId,orderTab],['SKU',ordersSpreadsheetId,skuTab],['Tiêu chí',ideasSpreadsheetId,ideaCriteriaTab],['IDEA NAIL',ideasSpreadsheetId,ideaTab]];
+    const checks=[['Đơn hàng',ordersSpreadsheetId,orderTab],['SKU',ordersSpreadsheetId,skuTab],...(ideasSpreadsheetId?[['Tiêu chí',ideasSpreadsheetId,ideaCriteriaTab],['IDEA NAIL',ideasSpreadsheetId,ideaTab]]:[])];
     for(const [name,spreadsheetId,tab] of checks){try{const result=await readHeaders({spreadsheetId,tab});report.sheets.resources.push({name,spreadsheetId,title:result.title,tab:result.tab,headers:result.headers,hiddenHeaders:result.hiddenHeaders,ok:result.headers.length>0});}catch(error){report.sheets.resources.push({name,spreadsheetId,tab,ok:false,error:error.message,code:error.code||'SHEET_READ_FAILED'});}}
     const failed=report.sheets.resources.filter(item=>!item.ok);report.sheets.ok=failed.length===0;
     try{report.drive=await readLabelFolder(driveFolderId,await getAccessToken());}
