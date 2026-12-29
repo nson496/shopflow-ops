@@ -2,6 +2,12 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.14
+
+- Trong **Cài đặt → AdsPower Local API**, nhập địa chỉ và key từ **AdsPower → API & MCP**. Bấm **Kiểm tra API** để thử thông tin đang nhập, sau đó **Lưu AdsPower**. Để trống ô key nếu muốn giữ key đã có.
+- Kiểm tra phân biệt địa chỉ không trả lời, HTTP không thành công, mã từ chối AdsPower và quyền đọc Profile.
+- Cài đè hoặc cập nhật trong ShopFlow giữ dữ liệu trong thư mục cài hiện tại, đồng thời sao lưu trạng thái workspace, cấu hình và kết nối trước khi thay mã ứng dụng. Giữ liên kết Shop khi máy hiện tại chỉ lấy được một phần danh sách Profile.
+
 ## Bản 0.2.13
 
 - Profile & hàng đợi mở danh sách đơn bằng cùng thứ tự đã kiểm tra với Auto. Mã đơn hiện lặp trong một ô được tính một lần.

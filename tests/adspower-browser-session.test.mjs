@@ -3,6 +3,38 @@ import assert from 'node:assert/strict';
 import { createAdsPowerProfileAdapter } from '../integrations/adspower-profile.mjs';
 import { createAdsPowerBrowserSessionAdapter } from '../integrations/adspower-browser-session.mjs';
 
+test('AdsPower check distinguishes a rejection and never echoes a submitted key',async()=>{
+  const key='local-fixture-secret-key';
+  const adapter=createAdsPowerProfileAdapter({getConfig:()=>({}),fetchImpl:async(_url,options)=>{
+    assert.equal(options.headers.authorization,`Bearer ${key}`);
+    assert.equal(options.redirect,'manual');
+    return Response.json({code:-1,msg:`Invalid API key: ${key}`,data:{token:'nested-sensitive'}});
+  }});
+  const report=await adapter.checkConnection({apiBase:'http://127.0.0.1:50325',apiKey:key});
+  assert.equal(report.ok,false);
+  assert.equal(report.reachable,true);
+  assert.equal(report.checks[0].httpStatus,200);
+  assert.equal(report.checks[0].apiCode,-1);
+  assert.match(report.checks[0].message,/Invalid API key/i);
+  assert.ok(!JSON.stringify(report).includes(key));
+  assert.ok(!JSON.stringify(report).includes('nested-sensitive'));
+});
+
+test('AdsPower check separately reports no service and a non-AdsPower response',async()=>{
+  const connection={apiBase:'http://127.0.0.1:50325'};
+  const offline=createAdsPowerProfileAdapter({getConfig:()=>({}),fetchImpl:async()=>{
+    throw Object.assign(new Error('fetch failed'),{cause:{code:'ECONNREFUSED'}});
+  }});
+  const missing=await offline.checkConnection(connection);
+  assert.equal(missing.reachable,false);
+  assert.equal(missing.checks[0].code,'ADSPOWER_NO_RESPONSE');
+  const other=createAdsPowerProfileAdapter({getConfig:()=>({}),fetchImpl:async()=>new Response('HTML')});
+  const wrongPort=await other.checkConnection(connection);
+  assert.equal(wrongPort.reachable,true);
+  assert.equal(wrongPort.ok,false);
+  assert.equal(wrongPort.checks[0].code,'ADSPOWER_UNEXPECTED_RESPONSE');
+});
+
 function adspowerFixture({ active = true } = {}) {
   const calls = [];
   const adapter = createAdsPowerProfileAdapter({

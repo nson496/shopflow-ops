@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { normalizeAdsPowerApiBase } from './adspower-profile.mjs';
 
 const KEYS = new Set(['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','APP_ENCRYPTION_KEY','GOOGLE_REDIRECT_URI','GOOGLE_ORDERS_SPREADSHEET_ID','GOOGLE_ORDERS_TAB','GOOGLE_SKU_TAB','GOOGLE_IDEAS_SPREADSHEET_ID','GOOGLE_IDEA_TAB','GOOGLE_IDEA_CRITERIA_TAB','GOOGLE_DRIVE_FOLDER_ID','GOOGLE_ORDER_WRITES_ENABLED','ADSPOWER_LOCAL_API_KEY','SELLER_CENTER_LOCAL_READ_TEST_ENABLED','SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID','SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID','SELLER_CENTER_LOCAL_READ_TEST_HOST','SELLER_CENTER_ALLOWED_HOSTS','SELLER_CENTER_PREVIEW_ENABLED','SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED','SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE','SELLER_CENTER_TIKTOK_APPROVED_SCOPES','SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON']);
 // Product policy for all releases. Enablement does not bypass workflow checks.
@@ -18,6 +19,16 @@ const invalid = message => Object.assign(new Error(message), { status: 422 });
 function value(raw, label, max = 300) {
   if (typeof raw !== 'string' || raw.length > max || /[\x00-\x1f\x7f]/.test(raw)) throw invalid(`${label} không hợp lệ.`);
   return raw.trim();
+}
+export function adsPowerSetupInput(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('Cấu hình AdsPower không hợp lệ.');
+  const submittedBase = value(input.apiBase ?? '', 'Địa chỉ AdsPower Local API', 240);
+  let apiBase;
+  try { apiBase = normalizeAdsPowerApiBase(submittedBase); }
+  catch { throw invalid('Nhập địa chỉ Local API trong AdsPower → API & MCP, gồm HTTP và cổng, không kèm đường dẫn.'); }
+  const apiKey = value(input.apiKey ?? '', 'AdsPower API key', 1000);
+  if (/\s/.test(apiKey)) throw invalid('AdsPower API key không được chứa khoảng trắng.');
+  return {apiBase,apiKey};
 }
 function resource(raw, kind) {
   const text = value(raw, kind === 'sheet' ? 'URL Sheet' : 'URL Drive', 1000);
@@ -41,6 +52,7 @@ export function publicSetupConfig(env, state, origin) {
   const settings = state?.settings || {};
   return {
     google: { clientId: env.GOOGLE_CLIENT_ID || '', secretSaved: Boolean(env.GOOGLE_CLIENT_SECRET), encryptionReady: Boolean(env.APP_ENCRYPTION_KEY), redirectUri: env.GOOGLE_REDIRECT_URI || `${origin}/api/integrations/google/callback` },
+    adspower: { apiBase: state?.adsPower?.apiBase || env.ADSPOWER_LOCAL_API_BASE || 'http://local.adspower.net:50325', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) },
     sheets: { ordersUrl: settings.sheetUrl || (env.GOOGLE_ORDERS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_ORDERS_SPREADSHEET_ID}/edit` : ''), orderTab: settings.sheetTab || env.GOOGLE_ORDERS_TAB || '#Order_T12', skuTab: settings.skuTab || env.GOOGLE_SKU_TAB || 'SKU', ideasUrl: env.GOOGLE_IDEAS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_IDEAS_SPREADSHEET_ID}/edit` : '', ideaTab: settings.ideaTab || env.GOOGLE_IDEA_TAB || 'IDEA NAIL', criteriaTab: env.GOOGLE_IDEA_CRITERIA_TAB || 'Tiêu chí', folderUrl: settings.driveFolderUrl || (env.GOOGLE_DRIVE_FOLDER_ID ? `https://drive.google.com/drive/folders/${env.GOOGLE_DRIVE_FOLDER_ID}` : ''), writesEnabled: true },
     rpa: { enabled: true, policy: 'always-on', targetPolicy: 'mapped-profiles', profileId: env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID || '', host: env.SELLER_CENTER_LOCAL_READ_TEST_HOST || 'seller-us.tiktok.com', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) }
   };
@@ -50,6 +62,10 @@ export async function saveSetupConfig({ root, env, state, origin, body }) {
   let stored = { version: 1, values: {} };
   try { stored = JSON.parse(await readFile(filePath(root), 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw invalid('Không thể cập nhật file cấu hình hiện có.'); }
   const next = { ...stored.values };
+  if (Object.hasOwn(body, 'adspower')) {
+    const {apiKey} = adsPowerSetupInput(body.adspower);
+    if (apiKey) next.ADSPOWER_LOCAL_API_KEY = apiKey;
+  }
   if (body.google) {
     const g = body.google;
     const clientId = value(g.clientId, 'Client ID', 400);

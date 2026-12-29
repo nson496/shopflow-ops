@@ -4,6 +4,8 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } fr
 import path from 'node:path';
 
 const UPDATE_FILES = ['.env.example', '.gitignore', 'README.md', 'package-lock.json', 'package.json', 'integrations', 'public', 'server.mjs'];
+const WORKSPACE_BACKUP_FILES = ['.env', 'data/state.json', 'data/app-config.json', 'data/secrets.json',
+  'data/google-token.enc', 'data/google-token.json', 'data/order-sheet-write-journal.json'];
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
 function parseVersion(value) {
@@ -150,6 +152,16 @@ export function createAppUpdater({ root, owner, repo, branch = 'main', fetchImpl
       }
 
       await mkdir(backupPath, { recursive: true });
+      for (const entry of WORKSPACE_BACKUP_FILES) {
+        const source = path.join(projectRoot, entry);
+        const snapshot = path.join(backupPath, 'workspace', entry);
+        const original = await stat(source).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+        if (!original?.isFile()) continue;
+        await mkdir(path.dirname(snapshot), {recursive:true});
+        await cp(source, snapshot, {force:false, errorOnExist:true});
+      }
+      // From this point on the backup may be needed even if code rollback fails.
+      keepBackup = true;
       for (const entry of UPDATE_FILES) {
         const source = path.join(sourceRoot, entry);
         const target = path.join(projectRoot, entry);
@@ -165,7 +177,6 @@ export function createAppUpdater({ root, owner, repo, branch = 'main', fetchImpl
           throw error;
         }
       }
-      keepBackup = true;
       return {
         updated: true, restartRequired: true, currentVersion: remotePackage.version,
         previousVersion: currentPackage.version, backupPath,

@@ -14,7 +14,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
     async run({ labelOrderId, profileId, shopId, shopName, maxRows = 12 } = {}) {
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc đơn.');
-      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
+      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', existing.endpointError || 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
       const attached = await connector.connect({ browserWSEndpoint: existing.browserWSEndpoint });
       let disconnectError;
       try {
@@ -44,7 +44,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
       if (!targetOrderId) throw fail('SELLER_CENTER_ORDER_ID_REQUIRED', 'Nhập ID đơn cần đối chiếu trước khi đọc chi tiết.');
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc chi tiết đơn.');
-      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
+      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', existing.endpointError || 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
       const attached = freshOrders ? await connector.connectDaily(existing) : await connector.connect(existing);
       let disconnectError;
       try {
@@ -76,7 +76,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       signal?.throwIfAborted();
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc toàn bộ đơn.');
-      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
+      if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', existing.endpointError || 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
       const connection = { ...existing, signal };
       const attached = pendingLabelIds || freshOrders
         ? await connector.connectDaily(connection)

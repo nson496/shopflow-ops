@@ -48,7 +48,7 @@ function parseRedactedJson(source, allowBrowserEndpoint = false) {
     }
     return JSON.parse(source.slice(start, i));
   }
-  function value() {
+  function value(depth = 0) {
     ws();
     if (source[i] === '{') {
       i++;
@@ -59,8 +59,10 @@ function parseRedactedJson(source, allowBrowserEndpoint = false) {
         const key = string();
         ws(); i++;
         ws();
-        if (!allowedKeys.has(String(key).toLowerCase())) i = skipJsonValue(source, i);
-        else object[key] = value();
+        const name = String(key).toLowerCase();
+        if (depth === 0 && ['msg', 'message'].includes(name) && source[i] === '"') object[name] = string();
+        else if (!allowedKeys.has(name)) i = skipJsonValue(source, i);
+        else object[key] = value(depth + 1);
         ws();
         if (source[i] === ',') { i++; continue; }
         break;
@@ -73,7 +75,7 @@ function parseRedactedJson(source, allowBrowserEndpoint = false) {
       const array = [];
       ws();
       while (source[i] && source[i] !== ']') {
-        array.push(value());
+        array.push(value(depth + 1));
         ws();
         if (source[i] === ',') { i++; continue; }
         break;
@@ -101,12 +103,12 @@ function localBrowserEndpoint(value) {
   } catch { return ''; }
 }
 
-function safeBase(value) {
+export function normalizeAdsPowerApiBase(value) {
   let url;
   try { url = new URL(String(value || DEFAULT_BASE)); }
   catch { throw new Error('URL AdsPower Local API không hợp lệ.'); }
   const host = url.hostname.toLowerCase();
-  if (url.protocol !== 'http:' || !['localhost', 'local.adspower.net', '127.0.0.1', '::1', '[::1]'].includes(host) || url.username || url.password || url.search || url.hash) {
+  if (url.protocol !== 'http:' || !['localhost', 'local.adspower.net', '127.0.0.1', '::1', '[::1]'].includes(host) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
     throw new Error('AdsPower Local API chỉ được gọi qua HTTP trên máy cục bộ. Kiểm tra host và port trong cấu hình.');
   }
   return url.toString().replace(/\/+$/, '');
@@ -119,32 +121,111 @@ export class AdsPowerManualModeError extends Error {
   }
 }
 
+const API_STEPS = {
+  '/api/v1/user/list': 'Đọc danh sách Profile',
+  '/api/v1/browser/local-active': 'Kiểm tra Profile đang mở',
+  '/api/v1/browser/active': 'Kiểm tra kết nối Profile',
+  '/api/v1/browser/start': 'Mở Profile',
+  '/api/v1/browser/stop': 'Đóng Profile'
+};
+
+function publicReason(raw, key) {
+  let reason = String(raw || '');
+  if (key) {
+    reason = reason.replaceAll(key, '[đã ẩn]').replaceAll(encodeURIComponent(key), '[đã ẩn]');
+  }
+  return reason.replace(/\b(?:https?|wss?):\/\/[^\s]+/gi, '[địa chỉ đã ẩn]')
+    .replace(/\b(?:bearer|token|secret|password|api[_ -]?key)\s*[:=]?\s+["']?[A-Za-z0-9_+./=-]{8,}/gi, '[thông tin đã ẩn]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email đã ẩn]')
+    .replace(/[A-Za-z0-9_+/=-]{22,}/g, '[đã ẩn]')
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+}
+
+function adsPowerError({code,step,reachable,httpStatus=null,apiCode=null,reason='',hint=''}) {
+  const status = [httpStatus && `HTTP ${httpStatus}`, apiCode !== null && `mã AdsPower ${apiCode}`].filter(Boolean).join(', ');
+  const prefix = status ? `${step} · ${status}` : step;
+  const message = [prefix, reason, hint].filter(Boolean).join(' · ');
+  return Object.assign(new Error(message), {code,step,reachable,httpStatus,apiCode,reason});
+}
+
+function rejectionHint(status, reason, keyConfigured) {
+  if (status === 429 || /rate limit|too many requests|frequen|请求过于频繁/i.test(reason)) return 'Chờ vài giây rồi kiểm tra lại.';
+  if (/log.?in|sign.?in|未登录|请登录/i.test(reason)) return 'Đăng nhập AdsPower trên máy này rồi kiểm tra lại.';
+  if (status === 401 || /api.?key|unauthori[sz]ed|authentication|invalid token|密钥|鉴权/i.test(reason)) {
+    return keyConfigured ? 'Kiểm tra key và mục Xác minh API trong AdsPower.' : 'Nếu AdsPower bật Xác minh API, nhập key trong Cài đặt ShopFlow.';
+  }
+  if (status === 403 || /permission|forbidden|access denied|privilege|权限/i.test(reason)) return 'Kiểm tra quyền Local API và quyền mở Profile của tài khoản AdsPower.';
+  if (status === 404) return 'Kiểm tra địa chỉ, cổng và phiên bản AdsPower trên máy này.';
+  return reason ? '' : 'AdsPower không gửi kèm lý do. Kiểm tra Local API, Xác minh API và quyền của tài khoản.';
+}
+
 export function createAdsPowerProfileAdapter({ getConfig, fetchImpl = fetch }) {
   function config() { return getConfig() || {}; }
   function requireApiMode() {
     if (config().mode !== 'adspower_api') throw new AdsPowerManualModeError();
-    return safeBase(config().apiBase || DEFAULT_BASE);
+    return normalizeAdsPowerApiBase(config().apiBase);
   }
-  async function request(path, { method = 'GET', body, includeBrowserEndpoint = false } = {}) {
-    const base = requireApiMode();
+  async function request(path, { method = 'GET', body, includeBrowserEndpoint = false, connection, withStatus = false } = {}) {
+    const base = connection?.apiBase || requireApiMode();
+    const key = connection?.apiKey ?? String(process.env.ADSPOWER_LOCAL_API_KEY || '').trim();
+    const step = API_STEPS[path.split('?')[0]] || 'Gọi AdsPower Local API';
     let response;
     try {
-      const headers = { ...(body ? { 'content-type': 'application/json' } : {}), ...(process.env.ADSPOWER_LOCAL_API_KEY ? { authorization: `Bearer ${String(process.env.ADSPOWER_LOCAL_API_KEY).trim()}` } : {}) };
+      const headers = { ...(body ? { 'content-type': 'application/json' } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) };
       response = await fetchImpl(`${base}${path}`, {
         method,
         headers: Object.keys(headers).length ? headers : undefined,
         body: body ? JSON.stringify(body) : undefined,
+        redirect: 'manual',
         signal: AbortSignal.timeout(8_000)
       });
-    } catch {
-      throw new Error('Không kết nối được AdsPower Local API. Kiểm tra AdsPower đang mở, Local API đang bật, quyền truy cập và port/cấu hình.');
+    } catch (error) {
+      const cause = error.cause?.code;
+      const reason = error.name === 'TimeoutError' || /TIMEOUT/i.test(String(cause || '')) ? 'AdsPower chưa trả lời trong thời gian chờ.'
+        : cause === 'ECONNREFUSED' ? 'Không có dịch vụ AdsPower nhận kết nối ở cổng đã nhập.'
+        : cause === 'ENOTFOUND' || cause === 'EAI_AGAIN' ? 'Máy này không phân giải được địa chỉ Local API.'
+        : 'Không nhận được phản hồi từ AdsPower Local API.';
+      throw adsPowerError({code:'ADSPOWER_NO_RESPONSE',step,reachable:false,reason,
+        hint:'Mở AdsPower và đối chiếu địa chỉ trong API & MCP.'});
     }
-    if (!response.ok) throw new Error(`AdsPower Local API trả HTTP ${response.status}. Kiểm tra AdsPower, quyền Local API và port.`);
     let payload;
-    try { payload = parseRedactedJson(await response.text(), includeBrowserEndpoint); }
-    catch { throw new Error('AdsPower Local API trả phản hồi không đọc được. Kiểm tra phiên bản và tài liệu Local API.'); }
-    if (Number(payload?.code) !== 0) throw new Error('AdsPower Local API từ chối yêu cầu. Kiểm tra AdsPower đang mở, Local API đã bật, quyền truy cập và port/cấu hình.');
-    return payload.data || {};
+    try { payload = parseRedactedJson(await response.text(), includeBrowserEndpoint); } catch {}
+    const httpStatus = response.status;
+    const apiCode = /^-?\d{1,10}$/.test(String(payload?.code ?? '')) ? Number(payload.code) : null;
+    const reason = publicReason(payload?.msg || payload?.message, key);
+    if (!response.ok || (apiCode !== null && apiCode !== 0)) {
+      throw adsPowerError({code:'ADSPOWER_REQUEST_REJECTED',step,reachable:true,httpStatus,apiCode,reason,
+        hint:rejectionHint(httpStatus,reason,Boolean(key))});
+    }
+    if (apiCode === null) {
+      throw adsPowerError({code:'ADSPOWER_UNEXPECTED_RESPONSE',step,reachable:true,httpStatus,
+        reason:'Địa chỉ có trả lời nhưng phản hồi không đúng định dạng AdsPower.',
+        hint:'Kiểm tra đúng địa chỉ và cổng ở mục API & MCP.'});
+    }
+    const data = payload.data || {};
+    return withStatus ? {data, httpStatus} : data;
+  }
+
+  async function checkConnection({ apiBase, apiKey } = {}) {
+    const connection = {
+      apiBase: normalizeAdsPowerApiBase(apiBase ?? config().apiBase),
+      apiKey: String(apiKey || process.env.ADSPOWER_LOCAL_API_KEY || '').trim()
+    };
+    const checks = [];
+    for (const path of ['/api/v1/user/list?page=1&page_size=1', '/api/v1/browser/local-active']) {
+      if (checks.length) await new Promise(resolve=>setTimeout(resolve,1050));
+      try {
+        const result = await request(path, {connection, withStatus:true});
+        checks.push({step:API_STEPS[path.split('?')[0]],ok:true,reachable:true,httpStatus:result.httpStatus,apiCode:0});
+      } catch (error) {
+        checks.push({step:error.step,ok:false,reachable:error.reachable===true,httpStatus:error.httpStatus,
+          apiCode:error.apiCode,code:error.code,message:error.message});
+        // An unreachable service, bad key or rate limit should not be called twice.
+        break;
+      }
+    }
+    return {ok:checks.every(item=>item.ok),reachable:checks.some(item=>item.reachable),
+      apiKeyConfigured:Boolean(connection.apiKey),checkedAt:new Date().toISOString(),checks};
   }
   async function listProfiles() {
     requireApiMode();
@@ -226,11 +307,11 @@ export function createAdsPowerProfileAdapter({ getConfig, fetchImpl = fetch }) {
     const c = config();
     if (c.mode !== 'adspower_api') return { mode: 'manual', configured: false, connected: false, apiBase: '', message: 'Hỗ trợ thủ công · không gọi AdsPower Local API.' };
     let apiBase = '';
-    try { apiBase = safeBase(c.apiBase || DEFAULT_BASE); }
+    try { apiBase = normalizeAdsPowerApiBase(c.apiBase); }
     catch (error) { return { mode: 'error', configured: false, connected: false, apiBase: '', message: error.message }; }
     return { mode: 'configured', configured: true, connected: false, apiBase, apiKeyConfigured: Boolean(process.env.ADSPOWER_LOCAL_API_KEY), message: 'Đã chọn AdsPower Local API · chưa kiểm tra kết nối.' };
   }
-  return { status, listProfiles, openProfile, openBrowserSession, inspectExistingBrowserSession, closeProfile };
+  return { status, checkConnection, listProfiles, openProfile, openBrowserSession, inspectExistingBrowserSession, closeProfile };
 }
 
 export const ADSPOWER_DEFAULT_BASE = DEFAULT_BASE;

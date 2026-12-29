@@ -21,6 +21,8 @@ internal static class Setup
             root = Path.GetFullPath(root);
             Directory.CreateDirectory(root);
             Directory.CreateDirectory(Path.Combine(root, "logs"));
+            stage = "sao lưu dữ liệu phiên bản trước";
+            BackupExistingWorkspace();
             stage = "giải nén app";
             using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
             using (var zip = new ZipArchive(payload, ZipArchiveMode.Read)) {
@@ -29,7 +31,7 @@ internal static class Setup
                     string relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
                     string destination = Path.GetFullPath(Path.Combine(root, relative));
                     if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Đường dẫn trong gói không hợp lệ.");
-                    if (relative.Equals("app\\.env", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("app\\data\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsWorkspacePath(relative)) continue;
                     if (entry.Name.Length == 0) { Directory.CreateDirectory(destination); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     // Unchanged runtime files may be locked by an already running instance.
@@ -42,7 +44,7 @@ internal static class Setup
             string env = Path.Combine(root, "app", ".env");
             if (!File.Exists(env)) File.Copy(Path.Combine(root, "app", ".env.example"), env);
             stage = "tạo shortcut";
-            string exe = Path.Combine(root, "desktop", "0.2.13", "ShopFlow.exe");
+            string exe = Path.Combine(root, "desktop", "0.2.14", "ShopFlow.exe");
             if (!extractOnly) {
                 try { CreateShortcut(exe); }
                 catch (Exception shortcutError) { WriteLog("Shortcut: " + shortcutError); }
@@ -56,6 +58,30 @@ internal static class Setup
             WriteLog(stage + ": " + error);
             if (!extractOnly) MessageBox.Show("Không hoàn tất bước: " + stage + ".\n" + error.Message + "\n\nChi tiết: " + Path.Combine(root, "logs", "setup.log"), "ShopFlow Ops", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+    }
+    private static bool IsWorkspacePath(string relative)
+    {
+        return relative.Equals("app\\.env", StringComparison.OrdinalIgnoreCase)
+            || relative.Equals("app\\data", StringComparison.OrdinalIgnoreCase)
+            || relative.StartsWith("app\\data\\", StringComparison.OrdinalIgnoreCase)
+            || relative.Equals("app\\exports", StringComparison.OrdinalIgnoreCase)
+            || relative.StartsWith("app\\exports\\", StringComparison.OrdinalIgnoreCase);
+    }
+    private static void BackupExistingWorkspace()
+    {
+        string app = Path.Combine(root, "app");
+        string backup = Path.Combine(root, "backups", "before-update-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        string[] files = {
+            ".env", "data\\state.json", "data\\app-config.json", "data\\secrets.json",
+            "data\\google-token.enc", "data\\google-token.json", "data\\order-sheet-write-journal.json"
+        };
+        foreach (string file in files) {
+            string source = Path.Combine(app, file);
+            if (!File.Exists(source)) continue;
+            string target = Path.Combine(backup, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(source, target, false);
         }
     }
     private static bool FileMatches(ZipArchiveEntry entry, string destination)

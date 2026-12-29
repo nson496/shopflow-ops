@@ -489,7 +489,7 @@
       if(action==='refresh-profiles'){
         button.disabled=true;button.textContent='Đang làm mới…';
         try{
-          const result=await api('/api/profiles/refresh');profilesSnapshot=result.profiles;profilesSnapshot._mode=window.__shopflowData?.adsPower?.mode||result.mode;refreshMessage=result.empty?'empty':result.error||result.message||`Đã tải ${result.profiles.length} profile${result.apiCalled?' từ AdsPower Local API':''}.`;
+          const result=await api('/api/profiles/refresh');profilesSnapshot=result.profiles;profilesSnapshot._mode=window.__shopflowData?.adsPower?.mode||result.mode;refreshMessage=result.empty&&!result.profiles.length?'empty':result.error||result.message||`Đã tải ${result.profiles.length} profile${result.apiCalled?' từ AdsPower Local API':''}.`;
           selectedProfileIds=new Set([...selectedProfileIds].filter(id=>result.profiles.some(profile=>profile.id===id&&profile.available!==false)));
           refreshApp();if(result.error)notify(result.error,'error');else if(result.empty)notify('Không có profile trong AdsPower.','warning');else notify(refreshMessage);
         }catch(error){
