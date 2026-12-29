@@ -755,7 +755,12 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const pendingLabels = [];
     const orderIds = new Set();
     const pageSignatures = new Set();
-    let pagesRead = 0, firstHeaders = [];
+    let pagesRead = 0, firstHeaders = [], scanWarning = '';
+    const changedListNotice = 'Danh sách đơn thay đổi trong lúc quét. Đã xử lý các đơn đọc được; lượt sau sẽ kiểm tra lại.';
+    const result = paginationComplete => ({
+      source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders,
+      pagesRead, paginationComplete, scanWarning, personalDataRead: false, writeEnabled: false
+    });
     while (pagesRead < pageLimit) {
       if (typeof onProgress === 'function') await onProgress(`Đọc trang ${pagesRead + 1}`);
       await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
@@ -789,7 +794,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         const orderId = String(row.orderId || '').trim();
         const rawStatus = String(row.status || '').trim();
         if (!orderId || !rawStatus) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Một dòng tóm tắt thiếu Order ID hoặc trạng thái.');
-        if (orderIds.has(orderId)) throw fail('SELLER_CENTER_DUPLICATE_ORDER', 'Order ID bị lặp giữa các dòng hoặc trang; dừng để tránh ghi trùng.');
+        if (orderIds.has(orderId)) {
+          scanWarning = changedListNotice;
+          continue;
+        }
         orderIds.add(orderId);
         if (requestedStatus && normalize(rawStatus) !== requestedStatus) {
           if (pendingLabelIds?.has(orderId) && ['awaiting collection','shipped','in transit'].includes(normalize(rawStatus))) {
@@ -798,7 +806,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           continue;
         }
         if (orders.length >= orderLimit) throw fail('SELLER_CENTER_ORDER_LIMIT_REACHED', `Đã đạt giới hạn ${orderLimit} đơn; chưa đọc đủ danh sách.`);
-        if (typeof onProgress === 'function') onProgress(`Mở chi tiết đơn ${orders.length + 1} · trang ${pagesRead}`);
+        if (typeof onProgress === 'function') await onProgress(`Mở chi tiết đơn ${orders.length + 1} · trang ${pagesRead}`);
         const detail = await openOrderAndReadDetailPreview({ page, orderId, shopId, shopName, maxRows: 100 });
         if (detail.orderId !== orderId || detail.openedViaOrderLink !== true) throw fail('SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED', 'Chi tiết đơn mở ra không khớp Order ID của dòng tóm tắt.');
         const normalizedStatus = /awaiting shipment|to ship|ready to ship|awaiting collection/.test(normalize(rawStatus)) ? 'awaiting_shipment'
@@ -821,23 +829,33 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
         const returned = await tableSnapshot(page, { maxRows: Infinity });
         const returnedSignature = returned.values.map(item => `${item.orderId}\u001f${item.status}\u001f${item.placedAt}`).join('\u001e');
-        if (returnedSignature !== signature) throw fail('SELLER_CENTER_ORDER_LIST_CHANGED', 'Danh sách không khớp trang ban đầu sau khi quay lại từ chi tiết đơn.');
+        if (returnedSignature !== signature) {
+          scanWarning = changedListNotice;
+          return result(false);
+        }
       }
       const next = await orderPageControl(page, pagesRead);
       if (await next.isDisabled()) {
         if (pagesRead > 1 && next.first && typeof page.waitForFunction === 'function') {
           if (typeof onProgress === 'function') await onProgress('Đang đối chiếu lại trang đầu');
-          await next.first();
-          await next.waitForPage(1);
+          try {
+            await next.first();
+            await next.waitForPage(1);
+          } catch (error) {
+            if (error.code !== 'SELLER_CENTER_PAGINATION_UNCERTAIN') throw error;
+            scanWarning = changedListNotice;
+            return result(true);
+          }
           await page.waitForNetworkIdle?.({idleTime:350, timeout:5000}).catch(()=>{});
           await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
           await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
           const first = await tableSnapshot(page);
-          if (first.values.map(item => `${item.orderId}\u001f${item.status}\u001f${item.placedAt}`).join('\u001e') !== pageSignatures.values().next().value)
-            throw fail('SELLER_CENTER_ORDER_LIST_CHANGED','Trang đầu thay đổi trong khi quét. Đã dừng trước khi ghi.');
+          if (first.values.map(item => `${item.orderId}\u001f${item.status}\u001f${item.placedAt}`).join('\u001e') !== pageSignatures.values().next().value) {
+            scanWarning = changedListNotice;
+          }
         }
-        if (typeof onProgress === 'function') await onProgress('Đã xác nhận hết các trang');
-        return { source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders, pagesRead, paginationComplete: true, personalDataRead: false, writeEnabled: false };
+        if (typeof onProgress === 'function') await onProgress(scanWarning ? 'Đã đếm các đơn đọc được' : 'Đã xác nhận hết các trang');
+        return result(true);
       }
       if (pagesRead >= pageLimit) throw fail('SELLER_CENTER_PAGE_LIMIT_REACHED', `Đã đạt giới hạn ${pageLimit} trang; chưa xác nhận đã đọc hết.`);
       try { await next.click(); }

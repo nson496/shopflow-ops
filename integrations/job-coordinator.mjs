@@ -226,11 +226,32 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
     if (job.status === 'paused') { job.status = 'waiting_staff'; job.pausedAt = ''; await persist(); return job; }
     throw new Error('Job không thể tạm dừng ở trạng thái hiện tại.');
   }
-  async function stop(jobId) {
+  function cancelOrderSync(job) {
+    const task = orderSyncTasks.get(job.id);
+    const sheetWriteStarted = task?.sheetWriteStarted ?? true;
+    const message = sheetWriteStarted
+      ? 'Đã dừng job và mở lại Profile cho job mới. Nếu yêu cầu ghi đã gửi, kiểm tra kết quả trong Sheet.'
+      : 'Đã dừng job trước khi gửi yêu cầu ghi Sheet. Có thể chọn lại Profile.';
+    job.status = 'stopped';
+    job.runStopRequested = true;
+    job.finishedAt = new Date().toISOString();
+    job.error = message;
+    job.orderSyncAttempt = { ...job.orderSyncAttempt, status: 'stopped', finishedAt: job.finishedAt, message };
+    // Keep the browser open for the next job, including browsers opened by this job.
+    job.profileOpenedByJob = false;
+    task?.controller.abort(new Error(message));
+  }
+  async function stop(jobId, { immediate = false } = {}) {
     const job = (state().adsPower.jobs || []).find(item => item.id === jobId);
     if (!job) throw new Error('Không tìm thấy job.');
     if (!ACTIVE.has(job.status)) return job;
     if (job.status === 'syncing') {
+      if (immediate) {
+        cancelOrderSync(job);
+        await persist();
+        void launchNext().catch(() => {});
+        return job;
+      }
       job.runStopRequested = true;
       job.error = 'Đã yêu cầu dừng; job sẽ dừng sau khi lượt đọc hiện tại kết thúc.';
       await persist();
@@ -270,7 +291,7 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
         job.stopRequested = true;
         job.error = 'Đang chờ yêu cầu mở profile kết thúc an toàn trước khi dừng lượt.';
       } else if (job.status === 'syncing') {
-        job.error = 'Đã yêu cầu dừng; job sẽ dừng sau khi lượt đọc hiện tại kết thúc.';
+        cancelOrderSync(job);
       } else if (job.status !== 'closing' && job.status !== 'close_error') {
         toClose.push(job);
       }
@@ -312,7 +333,14 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
       throw new Error('Job không khớp với Profile/Shop của luồng đồng bộ đơn.');
     }
 
-    const task = (async () => {
+    const sync = { controller: new AbortController(), sheetWriteStarted: false };
+    const { signal } = sync.controller;
+    const stopped = () => ({
+      completed: false, message: job.error,
+      result: { ok: true, status: 'stopped' }, job
+    });
+    orderSyncTasks.set(key, sync);
+    try {
       job.error = '';
       job.status = 'syncing';
       job.orderSyncAttempt = { status: 'running', startedAt: new Date().toISOString() };
@@ -320,20 +348,24 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
       catch (error) { job.status = 'waiting_staff'; job.orderSyncAttempt = { status: 'error', finishedAt: new Date().toISOString(), message: 'Không lưu được trạng thái trước khi bắt đầu.' }; throw error; }
       let result;
       try {
-        result = await run();
+        if (signal.aborted) return stopped();
+        result = await run({ signal, onSheetWriteStart: () => { sync.sheetWriteStarted = true; } });
       } catch (error) {
+        if (signal.aborted) return stopped();
         const message = cleanText(error?.message || 'Đồng bộ đơn thất bại.', 300);
         job.error = job.runStopRequested ? 'Đã yêu cầu dừng; job sẽ dừng sau khi lượt đọc hiện tại kết thúc.' : message;
         job.orderSyncAttempt = { status: 'error', finishedAt: new Date().toISOString(), message };
         if (!job.runStopRequested) job.status = 'waiting_staff';
         await persist();
+        if (signal.aborted) return stopped();
         if (job.runStopRequested) await finish(job, 'stopped');
         throw error;
       }
+      if (signal.aborted) return stopped();
 
       const syncSucceeded = result?.ok === true
         && result.status === 'completed'
-        && result.preview?.paginationComplete === true
+        && (result.preview?.paginationComplete === true || Boolean(result.preview?.scanWarning))
         && result.sheetSync?.status === 'written';
       if (!syncSucceeded) {
         const message = cleanText(
@@ -347,10 +379,10 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
           readLines: Number(result?.preview?.lineItemCount) || 0,
           sheetStatus: cleanText(result?.sheetSync?.status || result?.status || 'unknown', 40)
         };
+        if (!job.runStopRequested) job.status = 'waiting_staff';
         await persist();
+        if (signal.aborted) return stopped();
         if (job.runStopRequested) await finish(job, 'stopped');
-        else job.status = 'waiting_staff';
-        await persist();
         return { completed: false, message, result, job };
       }
 
@@ -370,19 +402,18 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
       job.orderSync = {
         status: 'completed', orderCount, lineItemCount,
         pagesRead: Number(result.preview.pagesRead) || 0,
+        scanWarning: cleanText(result.preview.scanWarning, 300),
         sheetWritten, sheetDuplicates, finishedAt
       };
       job.orderSyncAttempt = { status: 'completed', finishedAt };
       job.error = '';
       await persist();
+      if (signal.aborted) return stopped();
       await finish(job, 'completed');
       const completed = job.status === 'completed' || job.status === 'stopped';
       const message = completed ? '' : job.closeError || job.error || 'Sheet đã ghi nhưng job chưa dừng được.';
       return { completed, message, result, job };
-    })();
-    orderSyncTasks.set(key, task);
-    try { return await task; }
-    finally { orderSyncTasks.delete(key); }
+    } finally { orderSyncTasks.delete(key); }
   }
   return { start, record, reportShopMismatch, pause, stop, stopRun, retry, runOrderSync, reconcileClosedProfiles, summarize };
 }

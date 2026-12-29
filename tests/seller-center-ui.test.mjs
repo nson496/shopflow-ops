@@ -331,7 +331,7 @@ test('one-click order reader follows all pages, opens each exact detail link, an
     [{ id: '777777777777777654', status: 'Awaiting shipment', date: '2026-12-15', line: 'line-654' }, { id: '777777777777777655', status: 'Awaiting shipment', date: '2026-12-15', line: 'line-655' }],
     [{ id: '777777777777777656', status: 'In transit', date: '2026-12-14', line: 'line-656' }]
   ];
-  let pageIndex = 0, activeOrder = '', detailClicks = 0, backClicks = 0, nextClicks = 0;
+  let pageIndex = 0, activeOrder = '', detailClicks = 0, backClicks = 0, nextClicks = 0, changeOnBack = false;
   const originalStyle = globalThis.getComputedStyle;
   globalThis.getComputedStyle = () => ({ display: 'block', visibility: 'visible' });
   const tableFor = () => {
@@ -362,7 +362,12 @@ test('one-click order reader follows all pages, opens each exact detail link, an
     getByText: (text, options = {}) => locatorList(options.exact && activeOrder === String(text) ? [{ text }] : []),
     $$: async () => [],
     waitForNetworkIdle: async () => {},
-    goBack: async () => { if (!activeOrder) throw new Error('not in detail'); activeOrder = ''; backClicks++; },
+    goBack: async () => {
+      if (!activeOrder) throw new Error('not in detail');
+      activeOrder = '';
+      backClicks++;
+      if (changeOnBack) pages[0].shift();
+    },
     getByRole(role, options = {}) {
       if (role === 'heading') return locatorList([]);
       if (role === 'table') return locatorList([tableFor()]);
@@ -385,6 +390,12 @@ test('one-click order reader follows all pages, opens each exact detail link, an
     assert.equal(progress.includes('Đọc trang 1'), true);
     assert.equal(progress.includes('Mở chi tiết đơn 1 · trang 1'), true);
     assert.equal(progress.includes('Đã xác nhận hết các trang'), true);
+    pageIndex = 0;
+    changeOnBack = true;
+    const shifted = await adapter.readAllOrderDetails({page,shopId:'shop-us',shopName:'Shop US'});
+    assert.equal(shifted.paginationComplete,false);
+    assert.match(shifted.scanWarning,/thay đổi/);
+    assert.deepEqual(shifted.orders.map(order=>order.orderId),['777777777777777654']);
   } finally { globalThis.getComputedStyle = originalStyle; }
 });
 
@@ -517,14 +528,18 @@ test('local read validates the numbered order pager, including the last page and
   globalThis.getComputedStyle=()=>({visibility:'visible'});
   t.after(()=>{if(style)globalThis.getComputedStyle=style;else delete globalThis.getComputedStyle;});
   const adapter=createSellerCenterUiAdapter({localReadTest:true,allowedHosts:['seller-us.tiktok.com']});
-  const make=({initial=1,lists=1,arrows=1,earlyEnd=false,hidden=false}={})=>{
+  const make=({initial=1,lists=1,arrows=1,earlyEnd=false,hidden=false,changeFirstPage=false}={})=>{
     let current=initial,clicks=0;
     const page=fakePage({url:'https://seller-us.tiktok.com/order',headers:['Order ID','Order status'],row:['001','Delivered']});
     const original=page.getByRole;
     page.getByRole=(role,options)=>{
-      if(role==='table')return fakePage({headers:['Order ID','Order status'],row:[String(current),'Delivered']}).getByRole(role);
+      if(role==='table')return fakePage({headers:['Order ID','Order status'],row:[String(current===1&&clicks>1&&changeFirstPage?3:current),'Delivered']}).getByRole(role);
       if(role==='button'&&options?.name instanceof RegExp)return locatorList([]);
       return original(role,options);
+    };
+    if (changeFirstPage) page.waitForFunction = async (_check, _options, wanted) => {
+      assert.equal(current, wanted);
+      return {dispose:async()=>{}};
     };
     const item=(text,disabled=false)=>({
       innerText:text,isConnected:true,getClientRects:()=>[{}],matches:s=>s==='li.core-pagination-item',querySelector:()=>null,closest:()=>null,click:()=>{clicks++;current=Number(text);},
@@ -551,6 +566,10 @@ test('local read validates the numbered order pager, including the last page and
   assert.equal(result.pagesRead,2);
   assert.equal(result.paginationComplete,true);
   assert.deepEqual(result.orders,[]);
+  const changed = await make({changeFirstPage:true}).run();
+  assert.equal(changed.pagesRead,2);
+  assert.equal(changed.paginationComplete,true);
+  assert.match(changed.scanWarning,/thay đổi/);
   for(const opts of [{lists:2},{arrows:2},{arrows:0},{initial:2},{earlyEnd:true},{hidden:true}]){
     const fixture=make(opts);
     await assert.rejects(fixture.run(),err=>/^SELLER_CENTER_PAGINATION_(UNCERTAIN|UNVERIFIED)$/.test(err.code));

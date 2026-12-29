@@ -436,8 +436,9 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
   function metadataUsage(metadata,sheetId){
     return {spreadsheet:metadata.reduce((sum,item)=>sum+metadataCharacters(item),0),sheet:metadata.filter(item=>metadataSheetId(item)===Number(sheetId)).reduce((sum,item)=>sum+metadataCharacters(item),0)};
   }
-  async function appendOrderRows({spreadsheetId=config.ordersSpreadsheetId,tab=config.orderTab,preview,confirm=false,mappingConfirmed=false,idempotencyConfirmed=false}={}){
+  async function appendOrderRows({spreadsheetId=config.ordersSpreadsheetId,tab=config.orderTab,preview,confirm=false,mappingConfirmed=false,idempotencyConfirmed=false,skipExistingOrders=false,signal,onWriteStart}={}){
     const task=orderWriteQueue.catch(()=>{}).then(async()=>{
+      signal?.throwIfAborted();
       if(!allowOrderWrites)throw new GoogleWorkspaceError('SHEET_WRITE_BLOCKED','Ghi đơn Google Sheet đang bị khóa ở server; adapter chỉ nhận ghi khi được bật tường minh.',423);
       if(confirm!==true||mappingConfirmed!==true||idempotencyConfirmed!==true)throw new GoogleWorkspaceError('SHEET_WRITE_CONFIRMATION_REQUIRED','Cần xác nhận preview, mapping header và khóa chống ghi trùng trước khi ghi.',409);
       if(!spreadsheetId||!tab)throw new GoogleWorkspaceError('SHEET_CONFIG_MISSING','Thiếu spreadsheet ID hoặc tab đơn hàng.');
@@ -461,6 +462,7 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
       }
 
       return orderWriteJournal.withExclusiveLock(async journal=>{
+        signal?.throwIfAborted();
         const headerResult=await readHeaders({spreadsheetId,tab});
         const rawHeaders=headerResult.headers.map(value=>String(value??''));
         const canonicalHeaders=rawHeaders.map(header=>header.trim()).filter(Boolean);
@@ -477,6 +479,15 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
         }
 
         const token=await getAccessToken();
+        const existingOrderIds = new Set();
+        if (skipExistingOrders) {
+          const index = rawHeaders.indexOf('ID Order');
+          if (index < 0) throw new GoogleWorkspaceError('ORDER_ID_MAPPING_UNVERIFIED', 'Không tìm thấy cột ID Order để bỏ qua đơn đã có.', 409);
+          const column = columnLabel(index);
+          const {values} = await readValues({spreadsheetId,tab,range:`${column}2:${column}`});
+          for (const [orderId] of values) existingOrderIds.add(String(orderId ?? '').trim());
+        }
+        signal?.throwIfAborted();
         const metadata=await searchOrderMetadata({spreadsheetId,token});
         const sheetMetadata=metadata.filter(item=>metadataSheetId(item)===Number(headerResult.sheetId));
         const markerCounts=new Map();
@@ -501,6 +512,10 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
             if(entry.status==='capacity_blocked')throw new GoogleWorkspaceError('ORDER_SHEET_METADATA_CAPACITY','Ghi bị khóa do giới hạn developer metadata; cần nhân viên đối chiếu hoặc giải phóng metadata rồi xử lý có kiểm soát.',409);
             throw new GoogleWorkspaceError('ORDER_SHEET_WRITE_NEEDS_RECONCILIATION','Journal ghi nhận lần chạy trước nhưng không tìm thấy marker. Không thử ghi lại tự động; cần đối chiếu Sheet.',409);
           }
+          if (existingOrderIds.has(String(row.orderId))) {
+            duplicateCount++;
+            continue;
+          }
           appendable.push(row);
         }
         if(!appendable.length)return {written:0,duplicates:duplicateCount,skipped:0,recoveredKeys,mode:'google-sheets-api'};
@@ -513,7 +528,12 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
         }
 
         const keys=appendable.map(row=>String(row.key).toLowerCase());
+        signal?.throwIfAborted();
         await journal.setMany(keys.map(key=>({key:journalKeys.get(key),entry:journalRecord('pending',targetHash,headerResult.sheetId)})));
+        if(signal?.aborted){
+          await journal.deleteMany(keys.map(key=>journalKeys.get(key)));
+          signal.throwIfAborted();
+        }
         const rowData=appendable.map(row=>{
           const cells=Array.from({length:columnCount},()=>({userEnteredValue:{stringValue:''}}));
           for(const {header,index} of visibleEntries){let value=String(row.values[header]??'');if(MANUAL_SHEET_HEADERS.has(header.trim())||/^(shape|dimension)$/i.test(header.trim()))value='';cells[index]={userEnteredValue:{stringValue:value}};}
@@ -522,6 +542,8 @@ export function createGoogleWorkspaceAdapter(env=process.env, {
         const requests=[{appendCells:{sheetId:headerResult.sheetId,rows:rowData,fields:'userEnteredValue'}}];
         for(const key of keys)requests.push({createDeveloperMetadata:{developerMetadata:{metadataKey:ORDER_LINE_METADATA_KEY,metadataValue:key,location:{sheetId:headerResult.sheetId},visibility:'DOCUMENT'}}});
         const batchEndpoint=`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`;
+        // Once sent, let the batch and its journal verification finish in order.
+        onWriteStart?.();
         try{await googleJson(batchEndpoint,token,{method:'POST',body:JSON.stringify({requests})});}
         catch(error){
           if(error.metadataCapacityExceeded){

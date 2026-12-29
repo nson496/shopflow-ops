@@ -36,6 +36,14 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
       run.stage = `${summary.profileName}: đang đọc đơn và cập nhật Sheet`;
       await save();
       const sync = await syncOrders({ profileId, shopId, onStage: stage => { run.stage = String(stage || run.stage); return save(); } });
+      const newOrders = Array.isArray(sync?.newOrders) ? sync.newOrders : [];
+      if (sync?.preview) {
+        summary.scanAvailable = true;
+        summary.orderCount = Number(sync.preview.orderCount ?? sync.preview.orders?.length ?? 0);
+        summary.newOrderCount = newOrders.length;
+        run.orderCount += summary.orderCount;
+        run.newOrderCount += summary.newOrderCount;
+      }
       if (!sync || sync.ok !== true || sync.status !== 'completed' || sync.sheetSync?.status !== 'written') {
         run.status = sync?.status === 'blocked' ? 'blocked' : 'needs_review';
         run.errorCode = String(sync?.code || sync?.error?.code || sync?.sheetSync?.code || (sync?.sheetSync?.status === 'written' ? 'ORDER_SYNC_UNCONFIRMED' : 'ORDER_OR_SHEET_RESULT_UNCERTAIN'));
@@ -44,12 +52,9 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
         break;
       }
 
-      const newOrders = Array.isArray(sync.newOrders) ? sync.newOrders : [];
-      summary.orderCount=Number(sync.preview?.orderCount || sync.preview?.orders?.length || 0);
-      summary.newOrderCount=newOrders.length;
+      summary.scanWarning = sync.preview?.scanWarning || '';
+      if (summary.scanWarning) run.notifications.push({ profileId, shopId, kind: 'scan_warning', message: summary.scanWarning });
       summary.sheetWritten=Number(sync.sheetSync?.written || 0);
-      run.orderCount += summary.orderCount;
-      run.newOrderCount += summary.newOrderCount;
       run.sheetWritten += summary.sheetWritten;
       const targets = sync.labelOrders ?? newOrders;
       run.stage = 'Đang kiểm tra nhãn trên TikTok và Drive';
@@ -89,7 +94,7 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
         }
       }
 
-      summary.status=run.status==='needs_review'?'needs_review':summary.labelsPending?'partial':'completed';
+      summary.status=run.status==='needs_review'?'needs_review':summary.labelsPending||summary.scanWarning?'partial':'completed';
       if(run.status==='needs_review')break;
       }
 

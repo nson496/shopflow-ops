@@ -84,15 +84,26 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
     return loaded.default || loaded.puppeteer || loaded;
   }
 
-  async function inspect({ browserWSEndpoint }) {
+  async function inspect({ browserWSEndpoint, signal }) {
     const endpoint = localEndpoint(browserWSEndpoint);
     if (!hosts.length) throw safeError('SELLER_CENTER_DOMAIN_NOT_CONFIGURED', 'Seller Center host allowlist is empty; CDP attachment is disabled.');
     if (!endpoint) throw safeError('ADSPOWER_CDP_ENDPOINT_REJECTED', 'AdsPower không trả endpoint CDP loopback hợp lệ.');
     let browser;
+    let disconnected = false;
+    const disconnect = () => {
+      signal?.removeEventListener('abort', abort);
+      if (!browser || disconnected) return;
+      disconnected = true;
+      return browser.disconnect();
+    };
+    const abort = () => { void Promise.resolve().then(disconnect).catch(() => {}); };
     try {
       const runtime = await puppeteer();
+      signal?.throwIfAborted();
       if (typeof runtime?.connect !== 'function') throw new Error('Puppeteer runtime không hỗ trợ kết nối CDP.');
       browser = await runtime.connect({ browserWSEndpoint: endpoint.href, defaultViewport: null, protocolTimeout: 15_000 });
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', abort, { once: true });
       const pages = (await browser.pages()).filter(page => !page.isClosed());
       const matches = pages.filter(page => hostMatches(page.url(), hosts) && pathnameMatches(page.url(), paths, prefixes));
       const tabs = await Promise.all(matches.slice(0, 20).map((page, index) => safePageInfo(page, index, hosts)));
@@ -122,10 +133,11 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
             throw error;
           }
         },
-        disconnect: async () => browser.disconnect()
+        disconnect: async () => disconnect()
       };
     } catch (error) {
-      try { await browser?.disconnect(); } catch {}
+      try { await disconnect(); } catch {}
+      signal?.throwIfAborted();
       if (error?.code) throw error;
       const missingRuntime = /cannot find package|module_not_found|cannot find module/i.test(String(error?.message || ''));
       throw safeError(missingRuntime ? 'PUPPETEER_RUNTIME_MISSING' : 'ADSPOWER_BROWSER_CONNECT_FAILED', missingRuntime
@@ -148,8 +160,8 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
     }
   }
 
-  async function connect({ browserWSEndpoint }) {
-    const inspected = await inspect({ browserWSEndpoint });
+  async function connect({ browserWSEndpoint, signal }) {
+    const inspected = await inspect({ browserWSEndpoint, signal });
     if (!hosts.length || inspected.matchingTabCount !== 1) {
       await inspected.disconnect();
       const code = !hosts.length ? 'SELLER_CENTER_DOMAIN_NOT_CONFIGURED' : inspected.matchingTabCount > 1 ? 'SELLER_CENTER_TAB_AMBIGUOUS' : 'SELLER_CENTER_PAGE_REQUIRED';

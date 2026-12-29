@@ -2,6 +2,11 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.8
+
+- Trong **Profile & hàng đợi**, bấm **Dừng ngay** để hủy job đang đọc đơn và chọn lại Profile. Nếu yêu cầu ghi Sheet đã gửi đi, app để Google trả kết quả và đối chiếu lần ghi đó.
+- Khi danh sách đơn đổi trong lúc quét, giữ lại các đơn đã xác minh, báo số đơn thực tế đọc được và ghi đơn chưa có. Bỏ qua mã đơn đã có trên Sheet.
+
 ## Bản 0.2.7
 
 - Automation Center cho chọn nhiều Profile AdsPower đã liên kết shop. Bấm **Lưu Profile đã chọn** một lần, sau đó **Chạy lượt ngay** hoặc lưu lịch hằng ngày.

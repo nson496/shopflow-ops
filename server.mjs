@@ -582,12 +582,17 @@ function buildSheetPreview(shopId='all'){
   return buildSheetPreviewForOrders(pickOrders({shopId}),shopId,state.sheetSyncKeys);
 }
 function withEphemeralBuyerData(orders){return orders.map(order=>{const data=order.manualImport?manualBuyerData.get(order.id):null;if(data&&data.expiresAt>Date.now())return {...order,recipient:data.recipient,note:data.note};if(data)manualBuyerData.delete(order.id);return order;});}
-async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,status='',maxOrders=5000,maxPages=500,onProgress=async()=>{}}={}){
+async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,status='',maxOrders=5000,maxPages=500,onProgress=async()=>{},signal,onSheetWriteStart}={}){
   const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===shopId&&item.state!=='removed');
   if(!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())throw Object.assign(new Error('Profile, Shop và thị trường chưa khớp mapping.'),{code:'PROFILE_SHOP_MAPPING_INVALID'});
   const readTaskId=id('seller-order-sync');
-  return sellerCenterPreviewQueue.run({id:readTaskId,profileId,shopId,run:async setQueueStage=>{
-    const stage=async value=>{setQueueStage(value);await onProgress(value);};
+  return sellerCenterPreviewQueue.run({id:readTaskId,profileId,shopId,signal,run:async setQueueStage=>{
+    const stage=async value=>{
+      signal?.throwIfAborted();
+      setQueueStage(value);
+      await onProgress(value);
+      signal?.throwIfAborted();
+    };
     let preview;
     try{
       await stage('Kiểm tra AdsPower và Profile đã mở');
@@ -603,17 +608,20 @@ async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,statu
           order.dailyLabelPending && !order.labelDriveFileId
         ).map(order=>order.orderId));
       }
-      preview=await test.runAllOrders({pendingLabelIds,profileId,shopId,shopName:shop.name,status,maxOrders,maxPages,onProgress:stage});
+      preview=await test.runAllOrders({pendingLabelIds,profileId,shopId,shopName:shop.name,status,maxOrders,maxPages,onProgress:stage,signal});
     }catch(error){
+      signal?.throwIfAborted();
       const known=new Set(['ADSPOWER_PROFILE_NOT_OPEN','ADSPOWER_CDP_ENDPOINT_MISSING','SELLER_CENTER_TAB_AMBIGUOUS','SELLER_CENTER_PAGE_REQUIRED','SELLER_CENTER_STAFF_ACTION_REQUIRED','SELLER_CENTER_NOTICE_WAITING_STAFF','SHOP_VERIFICATION_REQUIRED','SELLER_CENTER_LAYOUT_CHANGED','SELLER_CENTER_ORDER_ID_AMBIGUOUS','SELLER_CENTER_DUPLICATE_ORDER','SELLER_CENTER_PAGINATION_UNVERIFIED','SELLER_CENTER_PAGINATION_UNCERTAIN','SELLER_CENTER_PAGE_LIMIT_REACHED','SELLER_CENTER_ORDER_LIMIT_INVALID','SELLER_CENTER_PAGE_LIMIT_INVALID','SELLER_CENTER_ORDER_LIMIT_REACHED','SELLER_CENTER_ORDER_DETAIL_LINK_NOT_FOUND','SELLER_CENTER_ORDER_DETAIL_LINK_AMBIGUOUS','SELLER_CENTER_ORDER_DETAIL_LINK_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_OPEN_FAILED','SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_LAYOUT_CHANGED','SELLER_CENTER_ORDER_LIST_RETURN_UNAVAILABLE','SELLER_CENTER_ORDER_LIST_RETURN_FAILED','SELLER_CENTER_ORDER_LIST_CHANGED','SELLER_CENTER_QUANTITY_UNMAPPED','SELLER_CENTER_DUPLICATE_LINE_ITEM','SELLER_CENTER_LINE_ITEMS_MISSING','CDP_DISCONNECT_FAILED']);
       const code=known.has(error?.code)?error.code:'SELLER_CENTER_BULK_ORDER_SYNC_FAILED';
       return {ok:false,status:'error',jobId:readTaskId,error:{code,message:known.has(error?.code)?String(error.message||'').slice(0,300):'Không đọc đủ danh sách/chi tiết đơn; không cập nhật ShopFlow.'},readOnly:true,persisted:false};
     }
-    const knownOrderIds=new Set(state.orders.filter(item=>item.shopId===shopId).map(item=>String(item.orderId||'')));
     await stage('Cập nhật đơn mới vào ShopFlow');
+    const knownOrderIds=new Set(state.orders.filter(item=>item.shopId===shopId).map(item=>String(item.orderId||'')));
     const sheetOrders=preview.orders.map(order=>({orderId:order.orderId,shopId,shopName:shop.name,placedAt:order.placedAt,tracking:order.tracking||'',labelAvailable:order.labelAvailable===true,items:(order.items||[]).map(item=>({...item,sku:item.lineId?.startsWith('sku:')?item.sku:'',skuFromSheet:''}))}));
     const sheetPreview=buildSheetPreviewForOrders(sheetOrders,shopId,state.sheetSyncKeys);
-    const appSync=mergeSellerCenterOrders({orders:state.orders,shops:state.shops,shopId,remoteOrders:sheetOrders.map((order,index)=>({...preview.orders[index],items:order.items})),createId:id,now,sourceSystem:'seller-center-rpa',sourceMode:'adspower-ui-read'});
+    const ordersToAdd=sheetOrders.map((order,index)=>({...preview.orders[index],items:order.items}))
+      .filter(order=>!knownOrderIds.has(String(order.orderId)));
+    const appSync=mergeSellerCenterOrders({orders:state.orders,shops:state.shops,shopId,remoteOrders:ordersToAdd,createId:id,now,sourceSystem:'seller-center-rpa',sourceMode:'adspower-ui-read'});
     const newOrders=preview.orders.filter(item=>!knownOrderIds.has(String(item.orderId||''))&&!state.orders.some(order=>order.shopId===shopId&&order.orderId===String(item.orderId||'')&&order.sourceSystem!=='seller-center-rpa')).map(item=>state.orders.find(order=>order.shopId===shopId&&order.orderId===String(item.orderId||'')&&order.sourceSystem==='seller-center-rpa')).filter(Boolean).map(order=>({id:order.id,orderId:order.orderId,labelAvailable:order.sellerLabelAvailable===true}));
     const labelOrders = [];
     if (daily) {
@@ -637,11 +645,12 @@ async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,statu
     else{
       try{
         await stage('Ghi các dòng mới vào Google Sheet');
-        const written=await googleAdapter.appendOrderRows({spreadsheetId:spreadsheetIdFromUrl(state.settings.sheetUrl,GOOGLE_ORDERS_ID),tab:state.settings.sheetTab||googleAdapter.config().orderTab||'#Order_T12',preview:sheetPreview,confirm:true,mappingConfirmed:true,idempotencyConfirmed:true});
+        const written=await googleAdapter.appendOrderRows({spreadsheetId:spreadsheetIdFromUrl(state.settings.sheetUrl,GOOGLE_ORDERS_ID),tab:state.settings.sheetTab||googleAdapter.config().orderTab||'#Order_T12',preview:sheetPreview,confirm:true,mappingConfirmed:true,idempotencyConfirmed:true,skipExistingOrders:true,signal,onWriteStart:onSheetWriteStart});
         state.sheetSyncKeys=[...new Set([...(state.sheetSyncKeys||[]),...sheetPreview.rows.filter(row=>row.action==='append'||row.action==='duplicate').map(row=>row.key)])];
         audit('Ghi đơn Google Sheet',`${written.written} dòng · ${written.duplicates} trùng · ${shop.name} · ${profile.name||profile.id}`);
         await persist();sheetSync={status:'written',...written};
       }catch(error){
+        if(signal?.aborted && error===signal.reason)throw error;
         sheetSync={status:'error',code:String(error?.code||'SHEET_WRITE_FAILED'),written:0,message:String(error?.message||'Không ghi được Google Sheet; đơn vẫn đã cập nhật trong ShopFlow.').slice(0,300)};
         audit('Ghi Google Sheet cần xử lý',`${sheetSync.code} · ${shop.name} · ${profile.name||profile.id}`);await persist();
       }
@@ -1022,7 +1031,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     const linkedJobId=String(body.jobId||'').trim();
     if(linkedJobId&&!GOOGLE_ORDER_WRITES_ENABLED)return send(res,423,{code:'ORDER_JOB_SHEET_WRITE_DISABLED',error:'Job chưa chạy: gate ghi Google Sheet đang khóa. Không đọc Seller Center hoặc cập nhật đơn cho job này.'});
     if(linkedJobId&&!googleAdapter.status().connected)return send(res,409,{code:'ORDER_JOB_GOOGLE_NOT_CONNECTED',error:'Job chưa chạy: Google OAuth chưa được kết nối.'});
-    const executeSync=()=>runSellerCenterLocalOrderSync({profileId,shopId,status,maxOrders,maxPages});
+    const executeSync=({signal,onSheetWriteStart}={})=>runSellerCenterLocalOrderSync({profileId,shopId,status,maxOrders,maxPages,signal,onSheetWriteStart});
     let result;
     if(linkedJobId){
       try{
@@ -1310,7 +1319,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     const body=await bodyJson(req);try{const result=await jobCoordinator.start(body);audit('Tạo lượt job AdsPower',`${result.jobs.length} profile · ${result.jobs[0]?.type||''}`);await persist();return send(res,202,{ok:true,...result});}catch(error){return send(res,409,{error:error.message});}
   }
   const jobActionMatch=pathname.match(/^\/api\/jobs\/([^/]+)\/(record|shop-mismatch|pause|stop|retry)$/);
-  if(req.method==='POST'&&jobActionMatch){const jobId=decodeURIComponent(jobActionMatch[1]),action=jobActionMatch[2],body=await bodyJson(req);try{let result;if(action==='record')result=await jobCoordinator.record(jobId,body);else if(action==='shop-mismatch')result=await jobCoordinator.reportShopMismatch(jobId);else if(action==='pause')result=await jobCoordinator.pause(jobId);else if(action==='stop')result=await jobCoordinator.stop(jobId);else result=await jobCoordinator.retry(jobId);return send(res,200,{ok:true,job:result});}catch(error){return send(res,409,{error:error.message});}}
+  if(req.method==='POST'&&jobActionMatch){const jobId=decodeURIComponent(jobActionMatch[1]),action=jobActionMatch[2],body=await bodyJson(req);try{let result;if(action==='record')result=await jobCoordinator.record(jobId,body);else if(action==='shop-mismatch')result=await jobCoordinator.reportShopMismatch(jobId);else if(action==='pause')result=await jobCoordinator.pause(jobId);else if(action==='stop')result=await jobCoordinator.stop(jobId,{immediate:body.immediate===true});else result=await jobCoordinator.retry(jobId);return send(res,200,{ok:true,job:result});}catch(error){return send(res,409,{error:error.message});}}
   const stopRunMatch=pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
   if(req.method==='POST'&&stopRunMatch){try{const result=await jobCoordinator.stopRun(decodeURIComponent(stopRunMatch[1]));return send(res,200,result);}catch(error){return send(res,404,{error:error.message});}}
   if(req.method==='POST'&&pathname==='/api/jobs/export-pending'){

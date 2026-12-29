@@ -71,16 +71,17 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
         if (disconnectError) throw fail('CDP_DISCONNECT_FAILED', 'Không xác nhận được đã ngắt CDP; kiểm tra kết nối trước khi chạy lại.');
       }
     },
-    async runAllOrders({ pendingLabelIds, profileId, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress } = {}) {
+    async runAllOrders({ pendingLabelIds, profileId, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress, signal } = {}) {
       if (typeof uiAdapter.readAllOrderDetails !== 'function') throw fail('SELLER_CENTER_BULK_ORDER_READ_UNAVAILABLE', 'Adapter chưa có luồng đọc toàn bộ chi tiết đơn chỉ đọc.');
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
+      signal?.throwIfAborted();
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc toàn bộ đơn.');
       if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
-      const attached = pendingLabelIds ? await connector.connectDaily(existing) : await connector.connect(existing);
+      const attached = pendingLabelIds ? await connector.connectDaily(existing) : await connector.connect({ ...existing, signal });
       let disconnectError;
       try {
         const page = attached.page;
-        if (typeof onProgress === 'function') onProgress('Xác minh tab Seller Center và shop');
+        if (typeof onProgress === 'function') await onProgress('Xác minh tab Seller Center và shop');
         const notices = await uiAdapter.handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
         const verified = await uiAdapter.verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
         const result = await uiAdapter.readAllOrderDetails({ page, pendingLabelIds, shopId, shopName, status, maxOrders, maxPages, onProgress });
@@ -92,7 +93,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
           orders: result.orders, pendingLabels: result.pendingLabels, orderCount: result.orders.length,
           lineItemCount: result.orders.reduce((total, order) => total + order.items.length, 0),
           reviewLineCount: result.orders.reduce((total, order) => total + order.items.filter(item => item.lineItemReview).length, 0),
-          pagesRead: result.pagesRead, paginationComplete: result.paginationComplete,
+          pagesRead: result.pagesRead, paginationComplete: result.paginationComplete, scanWarning: result.scanWarning || '',
           headers: result.headers, notices, personalDataRead: false, writeEnabled: false
         };
       } finally {

@@ -61,15 +61,21 @@
     if(!run||run.status==='running'||reportedRuns.has(run.id))return;
     reportedRuns.add(run.id);
     const done=run.status==='completed';
+    const results = run.results || [];
+    const hasScan = done || results.some(item => item.scanAvailable || ['completed','partial'].includes(item.status)) || run.orderCount > 0;
     showReport(done?'Lượt tự động đã hoàn thành':'Lượt tự động cần xem lại',[
       ['Profile đã chạy',`${run.results?.length||1}/${run.targets?.length||1}`],
-      ['Đơn đã quét',run.orderCount??run.ordersRead??0],
-      ['Đơn mới',run.newOrderCount??run.newOrders??0],
+      ['Đơn đã quét',hasScan ? (run.orderCount??run.ordersRead??0) : 'Chưa xác định'],
+      ['Đơn mới',hasScan ? (run.newOrderCount??run.newOrders??0) : 'Chưa xác định'],
       ['Google Sheet',`${run.sheetWritten||0} dòng đã ghi`],
       ['Google Drive',`${run.labelsUploaded||0} Label đã lưu`],
       ['Label còn chờ',run.labelsPending||0],
-      ['Trạng thái',done?'Hoàn thành và đã dừng':run.status],
-      ...(run.results||[]).map(item=>[`${item.profileName||item.profileId} → ${item.shopName||item.shopId}`,`${item.newOrderCount||0} đơn mới · Sheet ${item.sheetWritten||0} dòng · Drive ${item.labelsUploaded||0} Label · ${item.status}`])
+      ['Trạng thái',done?'Hoàn thành và đã dừng':run.status==='partial'?'Hoàn tất một phần':'Cần xem lại'],
+      ...results.map(item=>{
+        const scanned = item.scanAvailable || ['completed','partial'].includes(item.status) || item.orderCount > 0;
+        const summary = scanned ? `${item.orderCount||0} đơn đã quét · ${item.newOrderCount||0} đơn mới` : 'Chưa xác định số đơn';
+        return [`${item.profileName||item.profileId} → ${item.shopName||item.shopId}`,`${summary} · Sheet ${item.sheetWritten||0} dòng · Drive ${item.labelsUploaded||0} Label`];
+      })
     ],(run.notifications||[]).map(item=>item.message).filter(Boolean).slice(0,3).join(' ' )||(done?(Number(run.newOrderCount??run.newOrders??0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.'):'Có phần chưa xác minh xong; app không báo hoàn thành sai.'));
   }
   function observeDailyRun(run) {
@@ -219,8 +225,8 @@
       const shopVerified=job.shopVerification==='confirmed';
       const jobItems=(job.records||[]).slice(-5).map(item=>`<li><span>${esc(item.outcome==='success'?'Xác minh thành công':item.outcome==='skipped'?'Bỏ qua mục đã xử lý':'Ghi nhận lỗi')}</span><time>${esc(new Date(item.at).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}))}</time></li>`).join('');
       const syncTarget=job.type==='order_check'&&localReadTest?.enabled&&mappedProfiles.some(profile=>profile.id===job.profileId&&profile.shopId===job.shopId);
-      const syncAction=syncTarget&&job.status==='waiting_staff'?(localReadTest?.autoOrderSyncReady===true?`<div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="sync-order-job" data-id="${esc(job.id)}" data-profile-id="${esc(job.profileId)}" data-shop-id="${esc(job.shopId)}">Đọc đơn → ghi Sheet → dừng job</button></div><small class="ops-action-note">Job chỉ hoàn tất sau khi quét hết trang, ghi hoặc đối chiếu trùng trong Sheet, rồi dừng an toàn.</small>`:`<small class="ops-action-note">Tự đồng bộ chưa sẵn sàng: ${esc(orderSyncGateNote||'cần kiểm tra cấu hình Seller Center và Sheet')}.</small>`):'';
-      const manualStep=job.status==='waiting_staff'?`<div class="ops-manual-step"><p>${job.profileOpenedByJob?'ShopFlow đã mở Profile AdsPower.':'Mở Profile trong AdsPower.'} <strong>Job chưa xong:</strong> đang chờ người thao tác tại shop <strong>${esc(shopName)}</strong>. ${syncTarget?'Có thể dùng luồng đọc đơn riêng bên dưới nếu các gate đều sẵn sàng.':'Thực hiện việc đã chọn trong Profile, rồi xác nhận bên dưới.'}</p>${syncAction}${shopVerified?'<p class="ops-inline-note">Shop đã được nhân viên xác nhận.</p>':`<label class="ops-verified"><input id="ops-shop-verified-${esc(job.id)}" type="checkbox"> Tôi đã kiểm tra đúng shop: ${esc(shopName)}</label><button class="btn btn-sm danger" data-ops-action="shop-mismatch" data-id="${esc(job.id)}">Shop không đúng · dừng job</button>`}<label class="ops-verified"><input id="ops-verified-${esc(job.id)}" type="checkbox"> Tôi đã hoàn tất bước đã chọn</label><div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="success">Xác nhận xong</button><button class="btn btn-sm" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="error">Ghi nhận chưa xong</button>${job.skipProcessed?`<button class="btn btn-sm" data-ops-action="record-skip" data-id="${esc(job.id)}">Bỏ qua mục đã xử lý</button>`:''}<button class="btn btn-sm" data-ops-action="pause" data-id="${esc(job.id)}">Tạm dừng</button><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Dừng job</button></div><small class="ops-action-note">Job chỉ hiện “Hoàn tất” sau khi bạn xác nhận. “Dừng” không đồng nghĩa với hoàn tất.</small></div>`:job.status==='syncing'?`<div class="ops-manual-step"><p role="status" aria-live="polite">${esc(allOrdersTestStatus||'Đang đọc Seller Center và đồng bộ Sheet…')} Job sẽ dừng sau khi lượt hiện tại kết thúc.</p><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Yêu cầu dừng sau lượt này</button></div>`:job.status==='completed'?'<p class="ops-job-finished">✓ Hoàn tất: thao tác đã được xác nhận và job đã kết thúc.</p>':job.status==='stopped'?'<p class="ops-job-stopped">Job đã dừng; trạng thái này không xác nhận thao tác hoàn tất.</p>':'';
+      const syncAction=syncTarget&&job.status==='waiting_staff'?(localReadTest?.autoOrderSyncReady===true?`<div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="sync-order-job" data-id="${esc(job.id)}" data-profile-id="${esc(job.profileId)}" data-shop-id="${esc(job.shopId)}">Đọc đơn → ghi Sheet → dừng job</button></div><small class="ops-action-note">Job ghi các đơn đọc được vào Sheet và bỏ qua đơn đã có.</small>`:`<small class="ops-action-note">Tự đồng bộ chưa sẵn sàng: ${esc(orderSyncGateNote||'cần kiểm tra cấu hình Seller Center và Sheet')}.</small>`):'';
+      const manualStep=job.status==='waiting_staff'?`<div class="ops-manual-step"><p>${job.profileOpenedByJob?'ShopFlow đã mở Profile AdsPower.':'Mở Profile trong AdsPower.'} <strong>Job chưa xong:</strong> đang chờ người thao tác tại shop <strong>${esc(shopName)}</strong>. ${syncTarget?'Có thể dùng luồng đọc đơn riêng bên dưới nếu các gate đều sẵn sàng.':'Thực hiện việc đã chọn trong Profile, rồi xác nhận bên dưới.'}</p>${syncAction}${shopVerified?'<p class="ops-inline-note">Shop đã được nhân viên xác nhận.</p>':`<label class="ops-verified"><input id="ops-shop-verified-${esc(job.id)}" type="checkbox"> Tôi đã kiểm tra đúng shop: ${esc(shopName)}</label><button class="btn btn-sm danger" data-ops-action="shop-mismatch" data-id="${esc(job.id)}">Shop không đúng · dừng job</button>`}<label class="ops-verified"><input id="ops-verified-${esc(job.id)}" type="checkbox"> Tôi đã hoàn tất bước đã chọn</label><div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="success">Xác nhận xong</button><button class="btn btn-sm" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="error">Ghi nhận chưa xong</button>${job.skipProcessed?`<button class="btn btn-sm" data-ops-action="record-skip" data-id="${esc(job.id)}">Bỏ qua mục đã xử lý</button>`:''}<button class="btn btn-sm" data-ops-action="pause" data-id="${esc(job.id)}">Tạm dừng</button><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Dừng job</button></div><small class="ops-action-note">Job chỉ hiện “Hoàn tất” sau khi bạn xác nhận. “Dừng” không đồng nghĩa với hoàn tất.</small></div>`:job.status==='syncing'?`<div class="ops-manual-step"><p role="status" aria-live="polite">${esc(allOrdersTestStatus||'Đang đọc Seller Center và đồng bộ Sheet…')}</p><button class="btn btn-sm danger" data-ops-action="stop-now" data-id="${esc(job.id)}">Dừng ngay</button></div>`:job.status==='completed'?'<p class="ops-job-finished">✓ Hoàn tất: thao tác đã được xác nhận và job đã kết thúc.</p>':job.status==='stopped'?'<p class="ops-job-stopped">Job đã dừng; trạng thái này không xác nhận thao tác hoàn tất.</p>':'';
       const otherActions=job.status==='paused'?`<div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="pause" data-id="${esc(job.id)}">Tiếp tục</button><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Dừng profile này</button></div>`:job.status==='closing'?'<p class="ops-inline-note">Đang chờ AdsPower đóng profile; chưa xác nhận dừng hoàn tất.</p>':job.status==='close_error'?`<div class="ops-job-actions"><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Thử đóng profile lại</button></div>`:['error','needs_attention'].includes(job.status)?`<div class="ops-job-actions"><button class="btn btn-sm" data-ops-action="retry" data-id="${esc(job.id)}">Thử lại job</button></div>`:'';
       const rowTargetText=job.targetRows?`${progress.processed}/${job.targetRows} dòng`:`${progress.processed} dòng · không đặt mục tiêu dòng`;
       return `<article class="ops-job-card"><div class="ops-job-top"><div><div class="ops-job-title">${esc(labels[job.type]||job.type)} <span>· ${esc(job.profileName)}</span></div><p>${esc(shopName)} · ${esc(job.platform)} / ${esc(job.region)} · ${esc(jobStatus[job.status]||job.status)}</p></div><span class="ops-job-state ${job.status==='completed'?'complete':job.status==='error'||job.status==='needs_attention'||job.status==='close_error'?'failed':''}">${esc(jobStatus[job.status]||job.status)}</span></div>
@@ -496,7 +502,13 @@
         if(!currentJob||currentJob.status!=='waiting_staff'||currentJob.type!=='order_check'||currentJob.profileId!==profileId||currentJob.shopId!==shopId)return notify('Job không còn chờ hoặc mapping Profile/Shop đã đổi. Tải lại trạng thái rồi kiểm tra.','warning');
         if(!configured?.enabled||!configured?.autoOrderSyncReady)return notify('RPA đọc Seller Center và Google Sheet chưa sẵn sàng.','warning');
         button.disabled=true;button.textContent='Đang đọc đơn và ghi Sheet…';
-        const card=button.closest('.ops-job-card');
+        const stopButton = document.createElement('button');
+        stopButton.type = 'button';
+        stopButton.className = 'btn btn-sm danger';
+        stopButton.dataset.opsAction = 'stop-now';
+        stopButton.dataset.id = jobId;
+        stopButton.textContent = 'Dừng ngay';
+        button.after(stopButton);
         const progressNode=document.createElement('p');progressNode.className='ops-inline-note';progressNode.setAttribute('role','status');progressNode.setAttribute('aria-live','polite');progressNode.textContent='Đang xếp hàng đọc Seller Center…';
         button.insertAdjacentElement('beforebegin',progressNode);
         let pollFinished=false;
@@ -513,6 +525,12 @@
         })();
         try{
           const result=await api('/api/seller-center/local-orders-sync',{jobId,profileId,shopId,confirmShopMapping:true,confirmReadOnlyTest:true,maxOrders:5000,maxPages:500});
+          if (result.status === 'stopped') {
+            allOrdersTestStatus = '';
+            refreshApp();
+            return;
+          }
+          const scanWarning = result.preview?.scanWarning || '';
           allOrdersSyncResult=result;
           if(result.preview)allOrdersTestResult={profileId,shopId,preview:result.preview,sheetPreview:result.sheetPreview};
           const readCount=Number(result.preview?.orderCount||0),lineCount=Number(result.preview?.lineItemCount||0);
@@ -522,17 +540,17 @@
             : `CHƯA DỪNG JOB · ${result.sheetSync?.message||result.jobMessage||result.job?.closeError||'chưa xác nhận đọc hết và ghi Sheet'} `;
           progressNode.textContent=allOrdersTestStatus;
           refreshApp();
-          if(result.jobCompleted)showReport('Job đồng bộ đơn đã hoàn thành',[
+          if(result.jobCompleted)showReport(scanWarning?'Đã xử lý các đơn đọc được':'Job đồng bộ đơn đã hoàn thành',[
             ['Profile / Shop',`${currentJob.profileName||profileId} / ${window.__shopflowData?.shops?.find(item=>item.id===shopId)?.name||shopId}`],
             ['Đơn đã quét',readCount],['Đơn mới',result.appSync?.added||0],['Google Sheet',`${writeCount} dòng đã ghi`],['Dòng trùng',duplicateCount],['Trạng thái','Hoàn thành và đã dừng']
-          ],Number(result.appSync?.added||0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.');
+          ],scanWarning||(Number(result.appSync?.added||0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.'));
           notify(result.jobCompleted
             ? `Xong ${readCount} đơn: Sheet ghi ${writeCount}, ${duplicateCount} dòng trùng đã đối chiếu; job đã dừng.`
             : `Chưa báo hoàn tất job. ${result.sheetSync?.message||result.jobMessage||result.job?.closeError||'Kiểm tra trạng thái Sheet và job.'}`,
           result.jobCompleted?'success':'warning');
         }catch(error){
           allOrdersTestStatus=`DỪNG / LỖI · ${error.message}`;progressNode.textContent=allOrdersTestStatus;notify(error.message,'error');refreshApp();
-        }finally{pollFinished=true;await progressPoll;button.disabled=false;button.textContent='Đọc đơn → ghi Sheet → dừng job';}
+        }finally{pollFinished=true;stopButton.remove();await progressPoll;button.disabled=false;button.textContent='Đọc đơn → ghi Sheet → dừng job';}
         return;
       }
       const data = window.__shopflowData || {};
@@ -614,6 +632,15 @@
       }
       if(action==='shop-mismatch'){await api(`/api/jobs/${encodeURIComponent(button.dataset.id)}/shop-mismatch`);refreshApp();notify('Đã dừng job vì shop không khớp mapping.','warning');return;}
       if(action==='pause'){await api(`/api/jobs/${encodeURIComponent(button.dataset.id)}/pause`);refreshApp();return;}
+      if(action==='stop-now'){
+        button.disabled = true;
+        try {
+          const {job} = await api('/api/jobs/' + encodeURIComponent(button.dataset.id) + '/stop', {immediate:true});
+          refreshApp();
+          notify(job.status === 'stopped' ? 'Đã dừng job. Có thể chọn lại Profile.' : 'Đã cập nhật trạng thái job.');
+        } finally { button.disabled = false; }
+        return;
+      }
       if(action==='stop'){await api(`/api/jobs/${encodeURIComponent(button.dataset.id)}/stop`);refreshApp();return;}
       if(action==='stop-run'){const result=await api(`/api/runs/${encodeURIComponent(button.dataset.runId)}/stop`);refreshApp();notify(result.complete?'Đã dừng lượt chạy an toàn.':`Đang chờ thao tác profile hoàn tất (${result.pending?.length||1} job còn cần xử lý).`,result.complete?'':'warning');return;}
       if(action==='retry'){await api(`/api/jobs/${encodeURIComponent(button.dataset.id)}/retry`);refreshApp();return;}

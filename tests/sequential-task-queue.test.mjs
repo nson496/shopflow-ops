@@ -18,3 +18,22 @@ test('browser read queue runs tasks FIFO and exposes active progress without per
   assert.deepEqual(order, ['first-start', 'first-end', 'second']);
   assert.deepEqual(queue.status(), { active: null, queuedCount: 0, queued: [] });
 });
+
+test('aborting a queued or stalled read lets the next read run', async () => {
+  const queue = createSequentialTaskQueue();
+  const stalled = new AbortController();
+  const waiting = new AbortController();
+  let release;
+  let entered;
+  const stall = new Promise(resolve => { release = resolve; });
+  const active = new Promise(resolve => { entered = resolve; });
+  const first = queue.run({signal:stalled.signal, run:()=>{ entered(); return stall; }});
+  await active;
+  const second = queue.run({signal:waiting.signal, run:()=>assert.fail('canceled queued read started')});
+  const next = queue.run({run:async()=>42});
+  waiting.abort();
+  stalled.abort();
+  await Promise.all([assert.rejects(first, {name:'AbortError'}), assert.rejects(second, {name:'AbortError'})]);
+  assert.equal(await next, 42);
+  release();
+});

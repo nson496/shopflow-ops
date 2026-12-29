@@ -213,7 +213,8 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
     const repeatedSync = await post(base, '/api/seller-center/local-orders-sync', { profileId: 'fake-profile', shopId: shop.id, confirmShopMapping: true, confirmReadOnlyTest: true, maxOrders: 10, maxPages: 5 });
     assert.equal(repeatedSync.status, 200, JSON.stringify(repeatedSync.body));
     assert.equal(repeatedSync.body.appSync.added, 0);
-    assert.equal(repeatedSync.body.appSync.updated, 1);
+    assert.equal(repeatedSync.body.appSync.updated, 0);
+    assert.equal(repeatedSync.body.preview.orderCount, 1);
     const detailTest = await post(base, '/api/seller-center/local-order-detail-test', { profileId: 'fake-profile', shopId: shop.id, orderId: '001234', confirmShopMapping: true, confirmReadOnlyTest: true });
     assert.equal(detailTest.status, 200, JSON.stringify(detailTest.body));
     assert.equal(detailTest.body.preview.orderId, '001234');

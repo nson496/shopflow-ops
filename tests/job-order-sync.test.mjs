@@ -111,6 +111,30 @@ test('a stop requested during read finishes as stopped after the current sync re
   assert.equal(outcome.job.status, 'stopped');
 });
 
+test('stop now frees the Profile and ignores the canceled sync if it returns later', async () => {
+  let closeCalls = 0;
+  const { coordinator, job } = await setup({ closeProfile: async () => { closeCalls++; } });
+  let enter;
+  let finishRead;
+  const started = new Promise(resolve => { enter = resolve; });
+  const pendingRead = new Promise(resolve => { finishRead = resolve; });
+  const running = coordinator.runOrderSync(job.id, {
+    profileId: 'profile-1', shopId: 'shop-1',
+    run: async ({signal}) => { enter(signal); return pendingRead; }
+  });
+  const signal = await started;
+  await coordinator.stop(job.id, {immediate:true});
+  assert.equal(signal.aborted, true);
+  assert.equal(job.status, 'stopped');
+  assert.match(job.error, /trước khi gửi/);
+  const newRun = await coordinator.start({profileIds:['profile-1'], type:'order_check', targetSuccesses:1});
+  assert.equal(newRun.jobs[0].status, 'waiting_staff');
+  finishRead(successResult());
+  assert.equal((await running).result.status, 'stopped');
+  assert.equal(job.records.length, 0);
+  assert.equal(closeCalls, 0);
+});
+
 test('a confirmed job finishes when its AdsPower profile was already closed by the user', async () => {
   let stopCalls = 0;
   // The profile was open when the job started, then the user closed it before confirmation.

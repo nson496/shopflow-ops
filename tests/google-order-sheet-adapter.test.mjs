@@ -29,7 +29,7 @@ function fakeJournal(seed=[]){
 
 function fakeResponse(body){return {ok:true,status:200,async text(){return JSON.stringify(body);}};}
 
-function fakeGoogle({hiddenIndex=8,throwAfterCommit=false,throwBeforeCommit=false,headers=rawHeaders,preseedMetadata=[],metadataCapacityError=false}={}){
+function fakeGoogle({hiddenIndex=8,throwAfterCommit=false,throwBeforeCommit=false,headers=rawHeaders,preseedMetadata=[],metadataCapacityError=false,existingOrderIds=[]}={}){
   const calls=[];const markers=preseedMetadata.map(item=>({...item}));let batchCalls=0;
   const fetchImpl=async(url,options={})=>{
     const address=String(url);calls.push({url:address,method:options.method||'GET',body:options.body?JSON.parse(String(options.body)):undefined});
@@ -47,6 +47,7 @@ function fakeGoogle({hiddenIndex=8,throwAfterCommit=false,throwBeforeCommit=fals
       if(throwAfterCommit)throw new Error('fixture response lost after atomic commit');
       return fakeResponse({spreadsheetId,replies:body.requests.map(()=>({}))});
     }
+    if(address.includes('/values/')&&decodeURIComponent(address).includes('!B2:B'))return fakeResponse({values:existingOrderIds.map(id=>[id])});
     if(address.includes('/values/'))return fakeResponse({range:`'${tab}'!1:1`,values:[headers]});
     if(address.includes(`/spreadsheets/${spreadsheetId}?`))return fakeResponse({
       spreadsheetId,properties:{title:'Fixture'},sheets:[{properties:{sheetId,title:tab,gridProperties:{columnCount:rawHeaders.length}},data:[{startColumn:0,columnMetadata:rawHeaders.map((_,index)=>({hiddenByUser:index+1===hiddenIndex}))}]}]
@@ -63,6 +64,32 @@ function createAdapter(fake,journal,{allowOrderWrites=true}={}){
 }
 
 const writeOptions=rows=>({spreadsheetId,tab,preview:preview(rows),confirm:true,mappingConfirmed:true,idempotencyConfirmed:true});
+test('skip previously entered Order IDs while all lines of a new order are added',async()=>{
+  const fake=fakeGoogle({existingOrderIds:['00001234']});
+  const adapter=createAdapter(fake,fakeJournal());
+  const rows=[makeRow('00001234','a'),makeRow('00001235','b'),makeRow('00001235','c')];
+  const result=await adapter.appendOrderRows({...writeOptions(rows),skipExistingOrders:true});
+  assert.equal(result.written,2);
+  assert.equal(result.duplicates,1);
+  const request=fake.calls.find(call=>call.url.includes(':batchUpdate')).body.requests[0];
+  assert.deepEqual(request.appendCells.rows.map(row=>row.values[1].userEnteredValue.stringValue), ['00001235','00001235']);
+});
+
+test('canceling after writing the local pending marker never sends the batch',async()=>{
+  const fake=fakeGoogle();
+  const journal=fakeJournal();
+  const controller=new AbortController();
+  const lock=journal.withExclusiveLock;
+  journal.withExclusiveLock=run=>lock(locked=>run({...locked,async setMany(items){
+    await locked.setMany(items);
+    if(items.some(item=>item.entry.status==='pending'))controller.abort();
+  }}));
+  await assert.rejects(createAdapter(fake,journal).appendOrderRows({
+    ...writeOptions([makeRow('00001234','a')]),signal:controller.signal
+  }),{name:'AbortError'});
+  assert.equal(fake.batchCalls(),0);
+  assert.equal(journal.values.size,0);
+});
 test('Preserve exact header keys with trailing spaces while protecting manual columns',async()=>{
   const headers=rawHeaders.slice();headers[0]='Nguồn Acc ';headers[2]='Xưởng ';
   const fake=fakeGoogle({headers});
