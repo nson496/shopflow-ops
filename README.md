@@ -2,6 +2,11 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.10
+
+- Đọc được chi tiết đơn hiện banner **Shipment Instructions**. App vẫn dừng khi gặp hộp thoại xác minh hoặc xác nhận thật.
+- Báo cáo Auto giữ số đơn và số trang đã quét, hiển thị bước dừng và tách riêng đơn Chờ gửi với đơn Chờ lấy hàng.
+
 ## Bản 0.2.9
 
 - Tiếp tục quét khi gặp banner thông tin cập nhật phí vận chuyển. Hộp thoại xác nhận hoặc xác minh vẫn dừng lượt để người vận hành xem.

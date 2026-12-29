@@ -47,6 +47,26 @@ test('counts all scanned orders independently of the orders awaiting shipment', 
   assert.equal(calls.upload.length, 0);
 });
 
+test('auto keeps verified counts and identifies the step when an order detail blocks the scan', async () => {
+  const step = 'Đọc chi tiết đơn 001234 · trang 2';
+  const { runner, calls } = makeRunner({
+    syncOrders: async ({onStage}) => {
+      await onStage('Đọc trang 2', {pagesRead:1,scannedOrderCount:10,matchingOrderCount:1,awaitingCollectionCount:1,orderCount:1});
+      await onStage(step, {pagesRead:2,scannedOrderCount:19,matchingOrderCount:2,awaitingCollectionCount:1,orderCount:1});
+      return {ok:false,status:'error',error:{code:'SELLER_CENTER_NOTICE_WAITING_STAFF',message:'Cần xác nhận.'}};
+    }
+  });
+  const {run}=await runner.run({profileId:'profile-1',shopId:'shop-1'});
+  assert.equal(run.status,'needs_review');
+  assert.equal(run.scannedOrderCount,19);
+  assert.equal(run.matchingOrderCount,2);
+  assert.equal(run.awaitingCollectionCount,1);
+  assert.equal(run.orderCount,1);
+  assert.equal(run.failedStage,step);
+  assert.equal(run.results[0].newOrdersKnown,undefined);
+  assert.equal(calls.upload.length,0);
+});
+
 test('stops after uncertain Drive result and does not retry or upload later orders', async () => {
   const { runner, calls } = makeRunner({
     syncOrders: async () => completedSync([{ orderId: 'ORD-1' }, { orderId: 'ORD-2' }]),

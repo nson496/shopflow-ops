@@ -130,6 +130,9 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
             return page;
           } catch (error) {
             await page.close().catch(()=>{});
+            if (error?.name === 'TimeoutError') {
+              throw safeError('SELLER_CENTER_ORDERS_PAGE_TIMEOUT', 'Seller Center tải danh sách Orders quá lâu trước khi bắt đầu quét.');
+            }
             throw error;
           }
         },

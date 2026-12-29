@@ -587,10 +587,10 @@ async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,statu
   if(!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())throw Object.assign(new Error('Profile, Shop và thị trường chưa khớp mapping.'),{code:'PROFILE_SHOP_MAPPING_INVALID'});
   const readTaskId=id('seller-order-sync');
   return sellerCenterPreviewQueue.run({id:readTaskId,profileId,shopId,signal,run:async setQueueStage=>{
-    const stage=async value=>{
+    const stage=async (value,scanProgress)=>{
       signal?.throwIfAborted();
       setQueueStage(value);
-      await onProgress(value);
+      await onProgress(value,scanProgress);
       signal?.throwIfAborted();
     };
     let preview;
@@ -601,8 +601,11 @@ async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,statu
       const test=createSellerCenterLocalReadTest({profileAdapter:adspowerAdapter,connector,uiAdapter});
       let pendingLabelIds;
       if (daily) {
-        const profileSession = await adspowerAdapter.openBrowserSession(profileId);
-        if (profileSession.opened) await new Promise(resolve=>setTimeout(resolve,3000));
+        const existing = await adspowerAdapter.inspectExistingBrowserSession(profileId);
+        if (!existing.endpointPresent) {
+          const profileSession = await adspowerAdapter.openBrowserSession(profileId);
+          if (profileSession.opened) await new Promise(resolve=>setTimeout(resolve,3000));
+        }
         pendingLabelIds = new Set(state.orders.filter(order =>
           order.shopId===shopId && order.sourceSystem==='seller-center-rpa' &&
           order.dailyLabelPending && !order.labelDriveFileId
@@ -611,7 +614,7 @@ async function runSellerCenterLocalOrderSync({daily=false,profileId,shopId,statu
       preview=await test.runAllOrders({pendingLabelIds,profileId,shopId,shopName:shop.name,status,maxOrders,maxPages,onProgress:stage,signal});
     }catch(error){
       signal?.throwIfAborted();
-      const known=new Set(['ADSPOWER_PROFILE_NOT_OPEN','ADSPOWER_CDP_ENDPOINT_MISSING','SELLER_CENTER_TAB_AMBIGUOUS','SELLER_CENTER_PAGE_REQUIRED','SELLER_CENTER_STAFF_ACTION_REQUIRED','SELLER_CENTER_NOTICE_WAITING_STAFF','SHOP_VERIFICATION_REQUIRED','SELLER_CENTER_LAYOUT_CHANGED','SELLER_CENTER_ORDER_ID_AMBIGUOUS','SELLER_CENTER_DUPLICATE_ORDER','SELLER_CENTER_PAGINATION_UNVERIFIED','SELLER_CENTER_PAGINATION_UNCERTAIN','SELLER_CENTER_PAGE_LIMIT_REACHED','SELLER_CENTER_ORDER_LIMIT_INVALID','SELLER_CENTER_PAGE_LIMIT_INVALID','SELLER_CENTER_ORDER_LIMIT_REACHED','SELLER_CENTER_ORDER_DETAIL_LINK_NOT_FOUND','SELLER_CENTER_ORDER_DETAIL_LINK_AMBIGUOUS','SELLER_CENTER_ORDER_DETAIL_LINK_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_OPEN_FAILED','SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_LAYOUT_CHANGED','SELLER_CENTER_ORDER_LIST_RETURN_UNAVAILABLE','SELLER_CENTER_ORDER_LIST_RETURN_FAILED','SELLER_CENTER_ORDER_LIST_CHANGED','SELLER_CENTER_QUANTITY_UNMAPPED','SELLER_CENTER_DUPLICATE_LINE_ITEM','SELLER_CENTER_LINE_ITEMS_MISSING','CDP_DISCONNECT_FAILED']);
+      const known=new Set(['ADSPOWER_PROFILE_NOT_OPEN','ADSPOWER_CDP_ENDPOINT_MISSING','SELLER_CENTER_ORDERS_PAGE_TIMEOUT','ADSPOWER_BROWSER_CONNECT_FAILED','ADSPOWER_CDP_ENDPOINT_REJECTED','SELLER_CENTER_TAB_AMBIGUOUS','SELLER_CENTER_PAGE_REQUIRED','SELLER_CENTER_STAFF_ACTION_REQUIRED','SELLER_CENTER_NOTICE_WAITING_STAFF','SHOP_VERIFICATION_REQUIRED','SELLER_CENTER_LAYOUT_CHANGED','SELLER_CENTER_ORDER_ID_AMBIGUOUS','SELLER_CENTER_DUPLICATE_ORDER','SELLER_CENTER_PAGINATION_UNVERIFIED','SELLER_CENTER_PAGINATION_UNCERTAIN','SELLER_CENTER_PAGE_LIMIT_REACHED','SELLER_CENTER_ORDER_LIMIT_INVALID','SELLER_CENTER_PAGE_LIMIT_INVALID','SELLER_CENTER_ORDER_LIMIT_REACHED','SELLER_CENTER_ORDER_DETAIL_LINK_NOT_FOUND','SELLER_CENTER_ORDER_DETAIL_LINK_AMBIGUOUS','SELLER_CENTER_ORDER_DETAIL_LINK_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_OPEN_FAILED','SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED','SELLER_CENTER_ORDER_DETAIL_LAYOUT_CHANGED','SELLER_CENTER_ORDER_LIST_RETURN_UNAVAILABLE','SELLER_CENTER_ORDER_LIST_RETURN_FAILED','SELLER_CENTER_ORDER_LIST_CHANGED','SELLER_CENTER_QUANTITY_UNMAPPED','SELLER_CENTER_DUPLICATE_LINE_ITEM','SELLER_CENTER_LINE_ITEMS_MISSING','CDP_DISCONNECT_FAILED']);
       const code=known.has(error?.code)?error.code:'SELLER_CENTER_BULK_ORDER_SYNC_FAILED';
       return {ok:false,status:'error',jobId:readTaskId,error:{code,message:known.has(error?.code)?String(error.message||'').slice(0,300):'Không đọc đủ danh sách/chi tiết đơn; không cập nhật ShopFlow.'},readOnly:true,persisted:false};
     }
@@ -670,7 +673,8 @@ const dailyOpsRunner=createDailyOpsRunner({
       }
       await onStage(`Đang tải và đối chiếu PDF của đơn ${order.orderId}`);
       const ready = dailyOpsReadiness();
-      if (!ready.ready || !ready.targets.some(item=>item.profileId===profileId&&item.shopId===shopId)) throw new Error('Cấu hình đã thay đổi.');
+      const target = ready.targets.find(item=>item.profileId===profileId&&item.shopId===shopId);
+      if (!ready.ready || !target) throw new Error('Cấu hình đã thay đổi.');
       let bytes;
       try {
         bytes = await sellerCenterPreviewQueue.run({id:id('label'),profileId,shopId,run:async()=>{
@@ -679,7 +683,7 @@ const dailyOpsRunner=createDailyOpsRunner({
           const session = await connector.connectDaily(existing);
           try {
             const ui = createSellerCenterUiAdapter({localReadTest:true,allowedHosts:[localReadTestConfig.host]});
-            return await downloadSellerLabel({page:session.page,ui,shopName:ready.shopName,orderId:order.orderId,tracking:order.tracking});
+            return await downloadSellerLabel({page:session.page,ui,shopName:target.shopName,orderId:order.orderId,tracking:order.tracking});
           } finally { await session.disconnect(); }
         }});
       } catch (error) {

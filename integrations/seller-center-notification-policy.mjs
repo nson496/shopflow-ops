@@ -26,8 +26,10 @@ const INFORMATIONAL = [
 const DISMISS_ACTIONS = new Set(['close', 'dismiss', 'not now', 'đóng', 'bỏ qua', 'để sau']);
 const SHIPPING_RATE_NOTICE = /^(?:live )?shipping rate card (?:upgrade|update)\b/i;
 const INFORMATION_LINKS = new Set(['view details', 'learn more', 'see details', 'xem chi tiết', 'tìm hiểu thêm']);
+const SHIPMENT_INSTRUCTIONS = /^shipment instructions\b/i;
+const INSTRUCTION_TOGGLES = new Set(['show more', 'show less']);
 
-export function classifySellerCenterNotice({ role = '', text = '', actions = [] } = {}) {
+export function classifySellerCenterNotice({ role = '', text = '', actions = [], detailInfoCallout = false } = {}) {
   const content = normalize(text);
   const actionNames = (Array.isArray(actions) ? actions : []).map(normalize);
   const base = { safeToDismiss: false, action: '', category: 'unknown_notice' };
@@ -36,6 +38,11 @@ export function classifySellerCenterNotice({ role = '', text = '', actions = [] 
     return { ...base, category: 'human_verification' };
   }
   const inlineNotice = ['alert', 'banner', 'region'].includes(role);
+  if (inlineNotice && detailInfoCallout && SHIPMENT_INSTRUCTIONS.test(content)) {
+    return actionNames.every(action => INSTRUCTION_TOGGLES.has(action))
+      ? { ...base, category: 'shipment_instructions', action: 'none' }
+      : { ...base, category: 'unsafe_confirmation' };
+  }
   if (inlineNotice && SHIPPING_RATE_NOTICE.test(content)) {
     return actionNames.every(action => INFORMATION_LINKS.has(action) || DISMISS_ACTIONS.has(action))
       ? { ...base, category: 'shipping_rate_banner', action: 'none' }

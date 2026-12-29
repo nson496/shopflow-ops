@@ -388,7 +388,7 @@ test('one-click order reader follows all pages, opens each exact detail link, an
     assert.equal(backClicks, 3);
     assert.equal(nextClicks, 1);
     assert.equal(progress.includes('Đọc trang 1'), true);
-    assert.equal(progress.includes('Mở chi tiết đơn 1 · trang 1'), true);
+    assert.equal(progress.includes('Đọc chi tiết đơn 777777777777777654 · trang 1'), true);
     assert.equal(progress.includes('Đã xác nhận hết các trang'), true);
     pageIndex = 0;
     changeOnBack = true;

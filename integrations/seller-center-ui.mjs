@@ -146,6 +146,7 @@ async function collectNoticeSurfaces(page) {
         const style = getComputedStyle(element);
         return {
           visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+          infoCallout: element.classList?.contains('pulse-callout-info') === true,
           role: element.getAttribute('role') === 'alertdialog' ? 'alertdialog'
             : element.getAttribute('aria-modal') === 'true' || element.matches?.('dialog[open]') ? 'dialog'
             : element.getAttribute('role') || (/banner/i.test(element.getAttribute('aria-label') || '') ? 'banner' : 'region'),
@@ -282,7 +283,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
   }
 
   async function handleNotifications({ page, expectedShopId, expectedShopName, maxDismissals = 3, ignorePassiveBanners = false } = {}) {
-    await inspectPage(page);
+    const location = await inspectPage(page);
     const events = [];
     const recorded = new Set();
     const dismissalLimit = Number.isFinite(Number(maxDismissals)) ? Math.max(0, Math.min(3, Math.trunc(Number(maxDismissals)))) : 3;
@@ -290,7 +291,14 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       const surfaces = await collectNoticeSurfaces(page);
       if (!surfaces.length) return events;
       const classified = surfaces.map(surface => {
-        const result = classifySellerCenterNotice({ role: surface.role, text: surface.text, actions: surface.actions.map(action => action.name) });
+        const result = classifySellerCenterNotice({
+          role: surface.role, text: surface.text, actions: surface.actions.map(action => action.name),
+          detailInfoCallout: location.pathname === '/order/detail' && surface.infoCallout
+        });
+        if (result.category === 'shipment_instructions') {
+          return surface.actions.every(action => action.role === 'button')
+            ? result : { ...result, category: 'unsafe_confirmation' };
+        }
         if (result.category === 'shipping_rate_banner') {
           return surface.actions.every(action => action.role === 'link' || action.role === 'button')
             ? result : { ...result, category: 'unsafe_confirmation' };
@@ -523,6 +531,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       ]));
       if (indexes.quantity >= 0 && (indexes.product >= 0 || indexes.sku >= 0)) candidates.push({ table, tableIndex, headers, normalizedHeaders, indexes });
     }
+    if (candidates.length === 0 && localReadTest && typeof page.evaluate === 'function'
+      && new URL(page.url()).pathname === '/order/detail') {
+      return readPackageCards(page, targetOrderId);
+    }
     if (candidates.length !== 1) throw fail('SELLER_CENTER_ORDER_DETAIL_LAYOUT_CHANGED', 'Không xác định được duy nhất một bảng chi tiết có sản phẩm hoặc SKU cùng số lượng.');
 
     const candidate = candidates[0];
@@ -665,16 +677,20 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     if (localReadTest && linkUrl.pathname==='/order/detail' && linkUrl.searchParams.get('order_no')===targetOrderId && typeof page.browser==='function') {
       const detailPage=await page.browser().newPage();
       try {
-        await detailPage.goto(linkUrl.href,{waitUntil:'domcontentloaded',timeout:30000});
-        await detailPage.waitForFunction(()=>document.body.innerText.includes('Seller SKU:') || document.querySelector('table tbody tr'),{timeout:25000});
+        try {
+          await detailPage.goto(linkUrl.href,{waitUntil:'domcontentloaded',timeout:30000});
+          await detailPage.waitForFunction(()=>document.body.innerText.includes('Seller SKU:') || document.querySelector('table tbody tr'),{timeout:25000});
+        } catch (error) {
+          // Surface a challenge or a real confirmation even when no item rows can load behind it.
+          await handleNotifications({page:detailPage,expectedShopId:shopId,expectedShopName:shopName,maxDismissals:0,ignorePassiveBanners:true});
+          throw fail('SELLER_CENTER_ORDER_DETAIL_OPEN_FAILED', 'Trang chi tiết đơn chưa tải được dòng sản phẩm.');
+        }
         const destination=new URL(detailPage.url());
         if (destination.origin!==linkUrl.origin || destination.pathname!==linkUrl.pathname || destination.searchParams.get('order_no')!==targetOrderId)
           throw fail('SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED','Trang chi tiết không khớp đơn đã chọn.');
         await handleNotifications({page:detailPage,expectedShopId:shopId,expectedShopName:shopName,maxDismissals:0,ignorePassiveBanners:true});
         await verifyShop({page:detailPage,expectedShopId:shopId,expectedShopName:shopName});
-        const detail=await detailPage.$('table tbody tr')
-          ? await readOrderDetailPreview({page:detailPage,orderId:targetOrderId,maxRows})
-          : await readPackageCards(detailPage,targetOrderId);
+        const detail=await readOrderDetailPreview({page:detailPage,orderId:targetOrderId,maxRows});
         return {...detail,openedViaOrderLink:true,separateTab:true,orderStatus:matchingOrder.row.status,
           placedAt:detail.placedAt||matchingOrder.row.placedAt,tracking:matchingOrder.row.tracking||'',labelAvailable:matchingOrder.row.labelAvailable===true};
       } finally { await detailPage.close(); }
@@ -765,16 +781,24 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const requestedStatus = normalize(status);
     const orders = [];
     const pendingLabels = [];
+    const scannedOrders = new Set();
+    const matchedOrders = new Set();
+    const awaitingCollection = new Set();
     const orderIds = new Set();
     const pageSignatures = new Set();
     let pagesRead = 0, firstHeaders = [], scanWarning = '';
     const changedListNotice = 'Danh sách đơn thay đổi trong lúc quét. Đã xử lý các đơn đọc được; lượt sau sẽ kiểm tra lại.';
+    const counts = () => ({
+      pagesRead, scannedOrderCount: scannedOrders.size, matchingOrderCount: matchedOrders.size,
+      awaitingCollectionCount: awaitingCollection.size, orderCount: orders.length
+    });
+    const progress = async message => { if (typeof onProgress === 'function') await onProgress(message, counts()); };
     const result = paginationComplete => ({
       source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders,
-      pagesRead, paginationComplete, scanWarning, scannedOrderCount: orderIds.size, personalDataRead: false, writeEnabled: false
+      ...counts(), paginationComplete, scanWarning, personalDataRead: false, writeEnabled: false
     });
     while (pagesRead < pageLimit) {
-      if (typeof onProgress === 'function') await onProgress(`Đọc trang ${pagesRead + 1}`);
+      await progress(`Đọc trang ${pagesRead + 1}`);
       await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
       await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
       const summary = await tableSnapshot(page, { maxRows: Infinity, pendingLabelIds });
@@ -794,8 +818,8 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           return zeroCount && emptyTable && !loading;
         }).catch(() => false);
         if (verifiedEmpty === true) {
-          if (typeof onProgress === 'function') await onProgress('Đã xác nhận danh sách có 0 đơn');
           pagesRead = 1;
+          await progress('Đã xác nhận danh sách có 0 đơn');
           return result(true);
         }
       }
@@ -803,6 +827,14 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       if (!summary.values.length || pageSignatures.has(signature)) throw fail('SELLER_CENTER_PAGINATION_UNCERTAIN', 'Danh sách đơn rỗng hoặc lặp trang; dừng để tránh báo thiếu dữ liệu.');
       pageSignatures.add(signature);
       pagesRead++;
+      for (const row of summary.values) {
+        const id = String(row.orderId || '').trim();
+        if (!id || !String(row.status || '').trim()) continue;
+        scannedOrders.add(id);
+        if (normalize(row.status) === 'awaiting collection') awaitingCollection.add(id);
+        if (matchesRequestedStatus(row.status, requestedStatus)) matchedOrders.add(id);
+      }
+      await progress(`Đã quét danh sách trang ${pagesRead}`);
       for (const row of summary.values) {
         const orderId = String(row.orderId || '').trim();
         const rawStatus = String(row.status || '').trim();
@@ -819,7 +851,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           continue;
         }
         if (orders.length >= orderLimit) throw fail('SELLER_CENTER_ORDER_LIMIT_REACHED', `Đã đạt giới hạn ${orderLimit} đơn; chưa đọc đủ danh sách.`);
-        if (typeof onProgress === 'function') await onProgress(`Mở chi tiết đơn ${orders.length + 1} · trang ${pagesRead}`);
+        await progress(`Đọc chi tiết đơn ${orderId} · trang ${pagesRead}`);
         const detail = await openOrderAndReadDetailPreview({ page, orderId, shopId, shopName, maxRows: 100 });
         if (detail.orderId !== orderId || detail.openedViaOrderLink !== true) throw fail('SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED', 'Chi tiết đơn mở ra không khớp Order ID của dòng tóm tắt.');
         const normalizedStatus = /awaiting shipment|to ship|ready to ship|awaiting collection/.test(normalize(rawStatus)) ? 'awaiting_shipment'
@@ -833,6 +865,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           items: detail.items.map(item => ({ ...item, lineItemReview: item.lineItemReview === true || !item.lineId })),
           needsLineItemReview: detail.items.some(item => !item.lineId || item.lineItemReview === true)
         });
+        await progress(`Đã đọc chi tiết đơn ${orderId} · trang ${pagesRead}`);
         if (detail.separateTab) continue;
         if (typeof page.goBack !== 'function') throw fail('SELLER_CENTER_ORDER_LIST_RETURN_UNAVAILABLE', 'Browser không hỗ trợ quay lại danh sách đơn sau khi đọc chi tiết.');
         try { await page.goBack({ waitUntil: 'domcontentloaded' }); }
@@ -850,7 +883,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       const next = await orderPageControl(page, pagesRead);
       if (await next.isDisabled()) {
         if (pagesRead > 1 && next.first && typeof page.waitForFunction === 'function') {
-          if (typeof onProgress === 'function') await onProgress('Đang đối chiếu lại trang đầu');
+          await progress('Đang đối chiếu lại trang đầu');
           try {
             await next.first();
             await next.waitForPage(1);
@@ -867,7 +900,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
             scanWarning = changedListNotice;
           }
         }
-        if (typeof onProgress === 'function') await onProgress(scanWarning ? 'Đã đếm các đơn đọc được' : 'Đã xác nhận hết các trang');
+        await progress(scanWarning ? 'Đã đếm các đơn đọc được' : 'Đã xác nhận hết các trang');
         return result(true);
       }
       if (pagesRead >= pageLimit) throw fail('SELLER_CENTER_PAGE_LIMIT_REACHED', `Đã đạt giới hạn ${pageLimit} trang; chưa xác nhận đã đọc hết.`);

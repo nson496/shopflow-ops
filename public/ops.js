@@ -63,20 +63,30 @@
     const done=run.status==='completed';
     const results = run.results || [];
     const hasScan = done || results.some(item => item.scanAvailable || ['completed','partial'].includes(item.status)) || run.orderCount > 0;
+    const incomplete = results.some(item => item.scanAvailable && item.scanComplete === false
+      || !item.scanAvailable && ['blocked','needs_review'].includes(item.status));
+    const newOrdersKnown = done || results.some(item => item.newOrdersKnown || ['completed','partial'].includes(item.status))
+      || (run.newOrderCount ?? run.newOrders ?? 0) > 0;
+    const scanNote = incomplete ? ' (đến lúc dừng)' : '';
     showReport(done?'Lượt tự động đã hoàn thành':'Lượt tự động cần xem lại',[
-      ['Profile đã chạy',`${run.results?.length||1}/${run.targets?.length||1}`],
-      ['Đơn đã quét (mọi trạng thái)',run.scannedOrderCount !== undefined && hasScan ? run.scannedOrderCount : 'Chưa ghi nhận tổng'],
-      ['Đơn Chờ gửi đã đọc',hasScan ? (run.orderCount??run.ordersRead??0) : 'Chưa xác định'],
-      ['Đơn mới',hasScan ? (run.newOrderCount??run.newOrders??0) : 'Chưa xác định'],
+      ['Profile đã bắt đầu',`${run.results?.length??1}/${run.targets?.length||1}`],
+      ['Đơn đã quét (mọi trạng thái)',run.scannedOrderCount !== undefined && hasScan ? `${run.scannedOrderCount}${scanNote}` : 'Chưa quét được danh sách'],
+      ...(run.matchingOrderCount === undefined || !hasScan ? [] : [['Đơn Chờ gửi trong danh sách',`${run.matchingOrderCount}${scanNote}`]]),
+      ...(run.awaitingCollectionCount === undefined || !hasScan ? [] : [['Đơn Chờ lấy hàng',`${run.awaitingCollectionCount}${scanNote}`]]),
+      ['Đơn Chờ gửi đã đọc chi tiết',hasScan ? `${run.orderCount??run.ordersRead??0}${scanNote}` : 'Chưa xác định'],
+      ['Đơn mới',newOrdersKnown ? `${run.newOrderCount??run.newOrders??0}${scanNote}` : 'Chưa xác định'],
       ['Google Sheet',`${run.sheetWritten||0} dòng đã ghi`],
       ['Google Drive',`${run.labelsUploaded||0} Label đã lưu`],
       ['Label còn chờ',run.labelsPending||0],
       ['Trạng thái',done?'Hoàn thành và đã dừng':run.status==='partial'?'Hoàn tất một phần':'Cần xem lại'],
+      ...(run.failedStage ? [['Dừng ở bước',run.failedStage]] : []),
       ...results.map(item=>{
         const scanned = item.scanAvailable || ['completed','partial'].includes(item.status) || item.orderCount > 0;
         const summary = scanned
           ? [item.scannedOrderCount === undefined ? '' : `${item.scannedOrderCount} đơn đã quét`,
-            `${item.orderCount||0} Chờ gửi`, `${item.newOrderCount||0} đơn mới`].filter(Boolean).join(' · ')
+            item.pagesRead ? `${item.pagesRead} trang` : '',
+            `${item.orderCount||0} Chờ gửi đã đọc chi tiết`,
+            item.newOrdersKnown || ['completed','partial'].includes(item.status) ? `${item.newOrderCount||0} đơn mới` : 'chưa xác định số đơn mới'].filter(Boolean).join(' · ')
           : 'Chưa xác định số đơn';
         return [`${item.profileName||item.profileId} → ${item.shopName||item.shopId}`,`${summary} · Sheet ${item.sheetWritten||0} dòng · Drive ${item.labelsUploaded||0} Label`];
       })

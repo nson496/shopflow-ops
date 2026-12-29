@@ -27,6 +27,22 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
     const active = { snapshot: run };
     inFlight = active;
     const save = async () => { active.snapshot = structuredClone(run); await saveRun(structuredClone(run)); };
+    function recordScan(summary, progress) {
+      if (!progress || (progress.pagesRead === 0 && !summary.scanAvailable)) return;
+      const orderCount = Number(progress.orderCount ?? progress.orders?.length ?? 0);
+      const scannedOrderCount = Number(progress.scannedOrderCount ?? orderCount);
+      const matchingOrderCount = Number(progress.matchingOrderCount ?? orderCount);
+      run.orderCount += orderCount - summary.orderCount;
+      run.scannedOrderCount += scannedOrderCount - (summary.scannedOrderCount ?? 0);
+      run.matchingOrderCount = (run.matchingOrderCount ?? 0) + matchingOrderCount - (summary.matchingOrderCount ?? 0);
+      if (progress.awaitingCollectionCount !== undefined) {
+        run.awaitingCollectionCount = (run.awaitingCollectionCount ?? 0) + progress.awaitingCollectionCount - (summary.awaitingCollectionCount ?? 0);
+        summary.awaitingCollectionCount = progress.awaitingCollectionCount;
+      }
+      Object.assign(summary, {scanAvailable:true, orderCount, scannedOrderCount, matchingOrderCount,
+        pagesRead:progress.pagesRead ?? summary.pagesRead});
+      summary.scanComplete ??= false;
+    }
 
     try {
       for(const target of selected){
@@ -35,20 +51,26 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
       run.results.push(summary);
       run.stage = `${summary.profileName}: đang đọc đơn và cập nhật Sheet`;
       await save();
-      const sync = await syncOrders({ profileId, shopId, onStage: stage => { run.stage = String(stage || run.stage); return save(); } });
+      const sync = await syncOrders({ profileId, shopId, onStage: (stage, progress) => {
+        run.stage = String(stage || run.stage);
+        recordScan(summary, progress);
+        return save();
+      } });
       const newOrders = Array.isArray(sync?.newOrders) ? sync.newOrders : [];
       if (sync?.preview) {
-        summary.scanAvailable = true;
-        summary.orderCount = Number(sync.preview.orderCount ?? sync.preview.orders?.length ?? 0);
-        summary.scannedOrderCount = Number(sync.preview.scannedOrderCount ?? summary.orderCount);
+        recordScan(summary, sync.preview);
+        summary.scanComplete = sync.preview.paginationComplete !== false && !sync.preview.scanWarning;
+      }
+      if (Array.isArray(sync?.newOrders)) {
+        summary.newOrdersKnown = true;
         summary.newOrderCount = newOrders.length;
-        run.orderCount += summary.orderCount;
-        run.scannedOrderCount += summary.scannedOrderCount;
         run.newOrderCount += summary.newOrderCount;
       }
       if (!sync || sync.ok !== true || sync.status !== 'completed' || sync.sheetSync?.status !== 'written') {
         run.status = sync?.status === 'blocked' ? 'blocked' : 'needs_review';
         run.errorCode = String(sync?.code || sync?.error?.code || sync?.sheetSync?.code || (sync?.sheetSync?.status === 'written' ? 'ORDER_SYNC_UNCONFIRMED' : 'ORDER_OR_SHEET_RESULT_UNCERTAIN'));
+        summary.failedStage = run.stage;
+        run.failedStage = run.stage;
         run.notifications.push({ profileId,shopId,kind: 'needs_review', message: String(sync?.error?.message || sync?.error || sync?.sheetSync?.message || 'Chưa xác nhận chắc chắn kết quả đồng bộ đơn và Google Sheet. Đã dừng; cần đối chiếu trước khi chạy lại.') });
         summary.status=run.status;
         break;
@@ -97,13 +119,23 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
       }
 
       summary.status=run.status==='needs_review'?'needs_review':summary.labelsPending||summary.scanWarning?'partial':'completed';
-      if(run.status==='needs_review')break;
+      if(run.status==='needs_review'){
+        summary.failedStage = run.stage;
+        run.failedStage = run.stage;
+        break;
+      }
       }
 
       if (run.status !== 'needs_review'&&run.status!=='blocked') run.status = run.notifications.length ? 'partial' : 'completed';
       run.stage = run.status === 'completed' ? 'Hoàn tất' : run.status === 'partial' ? 'Hoàn tất một phần · cần xem thông báo' : 'Đã dừng · cần đối chiếu';
       return await finish();
     } catch (error) {
+      run.failedStage = run.stage;
+      const summary = run.results.at(-1);
+      if (summary?.status === 'running') {
+        summary.status = 'needs_review';
+        summary.failedStage = run.stage;
+      }
       run.status = 'needs_review';
       run.stage = 'Đã dừng · cần đối chiếu';
       run.errorCode = String(error?.code || 'DAILY_RUN_UNCERTAIN');
