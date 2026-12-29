@@ -109,7 +109,11 @@ async function challengeTextFound(page) {
     return page.evaluate(function onPage(pattern){
     // Search for challenge terms in the browser. No page or customer text leaves this check.
     const re = new RegExp(pattern,'i');
+    if (re.test(document.title)) return true;
     const inspect = root => {
+      for (const heading of root.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) {
+        if (re.test(heading.innerText || heading.textContent || '')) return true;
+      }
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (node.nodeType === Node.TEXT_NODE && !node.parentElement?.closest('script,style,noscript,template') && re.test(node.data)) return true;
@@ -230,27 +234,36 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
 
   async function inspectPage(page) {
     requireEnabled();
-    let parsed;
-    try { parsed = new URL(page.url()); } catch { throw fail('SELLER_CENTER_PAGE_REQUIRED', 'Không xác định được trang đang mở trong profile.'); }
-    if (!hosts.includes(parsed.hostname.toLowerCase())) {
-      throw fail('SELLER_CENTER_PAGE_REQUIRED', 'Profile chưa mở domain Seller Center được cấu hình. Hãy mở đúng trang trong AdsPower.');
-    }
-    if (/captcha|verify|verification|log[-_]?in|sign[-_]?in|security/i.test(parsed.pathname)) {
-      throw fail('SELLER_CENTER_STAFF_ACTION_REQUIRED', 'Seller Center đang yêu cầu đăng nhập hoặc xác minh; nhân viên cần xử lý trong profile.');
-    }
-    let title = '';
-    let headings = [];
-    try {
-      title = await page.title();
-      headings = await roleLocator(page, 'heading').allTextContents();
-      if (await challengeTextFound(page)) {
+    for (let attempt = 0; ; attempt++) {
+      let parsed;
+      try { parsed = new URL(page.url()); } catch { throw fail('SELLER_CENTER_PAGE_REQUIRED', 'Không xác định được trang đang mở trong profile.'); }
+      if (!hosts.includes(parsed.hostname.toLowerCase())) {
+        throw fail('SELLER_CENTER_PAGE_REQUIRED', 'Profile chưa mở domain Seller Center được cấu hình. Hãy mở đúng trang trong AdsPower.');
+      }
+      if (/captcha|verify|verification|log[-_]?in|sign[-_]?in|security/i.test(parsed.pathname)) {
+        throw fail('SELLER_CENTER_STAFF_ACTION_REQUIRED', 'Seller Center đang yêu cầu đăng nhập hoặc xác minh; nhân viên cần xử lý trong profile.');
+      }
+      let challenge;
+      try {
+        challenge = await challengeTextFound(page);
+        if (!challenge && (typeof page.evaluate !== 'function' || typeof page.getByText === 'function')) {
+          const title = await page.title();
+          const headings = await roleLocator(page, 'heading').allTextContents();
+          challenge = challengeText.test(`${title}\n${headings.join('\n')}`);
+        }
+      } catch (error) {
+        const transient = /execution context was destroyed|cannot find context|detached frame|navigating frame|timed? out|timeout/i.test(String(error?.message || ''));
+        if (!transient || attempt >= 2) {
+          throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không đọc được cấu trúc trợ năng của Seller Center; cần nhân viên kiểm tra giao diện.');
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+        continue;
+      }
+      if (challenge) {
         throw fail('SELLER_CENTER_STAFF_ACTION_REQUIRED', 'Seller Center đang yêu cầu xác minh; nhân viên cần xử lý trong profile.');
       }
-    } catch (error) { if (error?.code) throw error; throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không đọc được cấu trúc trợ năng của Seller Center; cần nhân viên kiểm tra giao diện.'); }
-    if (challengeText.test(`${title}\n${headings.join('\n')}`)) {
-      throw fail('SELLER_CENTER_STAFF_ACTION_REQUIRED', 'Seller Center đang yêu cầu xác minh; nhân viên cần xử lý trong profile.');
+      return parsed;
     }
-    return parsed;
   }
 
   async function verifyShop({ page, expectedShopId, expectedShopName }) {
@@ -259,6 +272,16 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     if (!shopName) throw fail('SHOP_MAPPING_INCOMPLETE', 'Mapping profile chưa có tên shop để đối chiếu trên Seller Center.');
     let matches;
     try {
+      if (typeof page.evaluate === 'function' && typeof page.getByRole !== 'function') {
+        const navMatches = await page.evaluate(wanted => Array.from(document.querySelectorAll('nav [role="button"], nav button')).filter(element => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
+            && String(element.innerText || '').replace(/\s+/g, ' ').trim() === wanted;
+        }).length, shopName);
+        if (navMatches === 1) return { verified: true, shopId: String(expectedShopId || ''), shopName };
+        if (navMatches > 1) throw fail('SHOP_VERIFICATION_REQUIRED', 'Có nhiều nút trùng tên shop đã map; cần kiểm tra shop đang mở.');
+      }
       const locator = roleLocator(page, 'button', { name: shopName, exact: true });
       const count = await locator.count();
       matches = count === 1 && await locator.isVisible() ? 1 : count;
@@ -277,7 +300,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         }, shopName)));
         matches = exact.filter(Boolean).length;
       }
-    } catch { throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không đọc được nút chọn shop theo role/name; cần nhân viên kiểm tra giao diện.'); }
+    } catch (error) {
+      if (error?.code === 'SHOP_VERIFICATION_REQUIRED') throw error;
+      throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không đọc được nút chọn shop theo role/name; cần nhân viên kiểm tra giao diện.');
+    }
     if (matches !== 1) throw fail('SHOP_VERIFICATION_REQUIRED', 'Không xác minh được duy nhất tên shop đã map trên Seller Center; job đã tạm dừng.');
     return { verified: true, shopId: String(expectedShopId || ''), shopName };
   }

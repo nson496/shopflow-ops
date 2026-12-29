@@ -1,6 +1,6 @@
 {
   "name": "shopflow-ops",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "private": true,
   "description": "Ứng dụng Windows vận hành TikTok Shop, Google Sheet và Label trên Drive",
   "type": "module",

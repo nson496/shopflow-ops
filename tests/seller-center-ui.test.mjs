@@ -510,6 +510,22 @@ test('local read test observes passive banners without clicking and still blocks
   } finally { globalThis.getComputedStyle = originalStyle; }
 });
 
+test('a browser context reload is retried but a security challenge still stops the scan', async () => {
+  const adapter = createSellerCenterUiAdapter({localReadTest:true,allowedHosts:['seller-us.tiktok.com']});
+  const page = fakePage({headers,row:[]});
+  page.$$ = async () => [];
+  let checks = 0;
+  page.title = async () => {
+    if (++checks === 1) throw new Error('Execution context was destroyed');
+    return 'Manage orders';
+  };
+  assert.deepEqual(await adapter.handleNotifications({page,maxDismissals:0,ignorePassiveBanners:true}),[]);
+  assert.equal(checks,2);
+  page.title = async () => 'Verify your identity';
+  await assert.rejects(adapter.handleNotifications({page,maxDismissals:0}),
+    error=>error.code==='SELLER_CENTER_STAFF_ACTION_REQUIRED');
+});
+
 test('Seller Center UI adapter follows accessible Next through every page and preserves string IDs',async()=>{
   const adapter=createSellerCenterUiAdapter({authorizationVerified:true,allowedHosts:['seller-us.tiktok.com']});
   const page=paginatedFakePage({pages:[

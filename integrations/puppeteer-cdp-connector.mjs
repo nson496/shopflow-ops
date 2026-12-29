@@ -101,7 +101,7 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
       const runtime = await puppeteer();
       signal?.throwIfAborted();
       if (typeof runtime?.connect !== 'function') throw new Error('Puppeteer runtime không hỗ trợ kết nối CDP.');
-      browser = await runtime.connect({ browserWSEndpoint: endpoint.href, defaultViewport: null, protocolTimeout: 15_000 });
+      browser = await runtime.connect({ browserWSEndpoint: endpoint.href, defaultViewport: null, protocolTimeout: 25_000 });
       signal?.throwIfAborted();
       signal?.addEventListener('abort', abort, { once: true });
       const pages = (await browser.pages()).filter(page => !page.isClosed());
@@ -122,6 +122,7 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
             await page.goto('https://' + hosts[0] + '/order?selected_sort=1&tab=all&view_mode=orders',
               {waitUntil:'domcontentloaded',timeout:25000});
             await page.waitForSelector('table tbody tr', {timeout:18000});
+            await page.waitForNetworkIdle?.({idleTime:450, timeout:3500}).catch(() => {});
             const destination = new URL(page.url());
             if (destination.origin !== 'https://' + hosts[0] || destination.pathname !== '/order' ||
                 destination.searchParams.get('tab') !== 'all' || destination.searchParams.has('order_status[]')) {

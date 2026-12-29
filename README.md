@@ -2,6 +2,10 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.11
+
+- Auto đợi trang Orders ổn định và thử đọc lại nếu TikTok đang tải lại. Nếu TikTok yêu cầu đăng nhập, xác minh hoặc xác nhận, lượt vẫn dừng ngay.
+
 ## Bản 0.2.10
 
 - Đọc được chi tiết đơn hiện banner **Shipment Instructions**. App vẫn dừng khi gặp hộp thoại xác minh hoặc xác nhận thật.
