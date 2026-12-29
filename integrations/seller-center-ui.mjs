@@ -51,6 +51,13 @@ function orderIdFromSummaryCell(value) {
   if (ids.length !== 1) throw fail('SELLER_CENTER_ORDER_ID_AMBIGUOUS', 'Không đọc được duy nhất ID Order trong cột Order; dừng để kiểm tra giao diện.');
   return ids[0];
 }
+export function sameOrderSnapshot(left, right) {
+  if (left.length !== right.length) return false;
+  const signature = rows => rows.map(row => `${row.orderId}\u001f${row.status}\u001f${row.placedAt}`).sort();
+  const a = signature(left);
+  const b = signature(right);
+  return a.every((value, index) => value === b[index]);
+}
 const challengeText = /captcha|verify (?:that )?you are human|human verification|verify your identity|identity verification|security verification|verification required|verify to continue|prove it'?s you|confirm your identity|additional verification|security check|re[- ]?enter your password|2fa|two[- ]factor|one[- ]time password|security code|sign in(?: again| to continue)?|log in(?: again| to continue)?|login required|suspicious activity|unusual activity|access denied|page not found|something went wrong|xác minh danh tính|xác minh tài khoản|xác minh bảo mật|xác nhận danh tính|xác thực hai lớp|đăng nhập lại|nhập lại mật khẩu|hoạt động đáng ngờ|hoạt động bất thường/i;
 
 function hostsList(value) {
@@ -921,7 +928,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const awaitingCollection = new Set();
     const orderIds = new Set();
     const pageSignatures = new Set();
-    let pagesRead = 0, firstHeaders = [], scanWarning = '';
+    let pagesRead = 0, firstHeaders = [], firstSnapshot = [], scanWarning = '';
     const changedListNotice = 'Danh sách đơn thay đổi trong lúc quét. Đã xử lý các đơn đọc được; lượt sau sẽ kiểm tra lại.';
     const counts = () => ({
       pagesRead, scannedOrderCount: scannedOrders.size, matchingOrderCount: matchedOrders.size,
@@ -937,7 +944,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
       await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
       const summary = await tableSnapshot(page, { maxRows: Infinity, pendingLabelIds });
-      if (pagesRead === 0) firstHeaders = summary.headers;
+      if (pagesRead === 0) {
+        firstHeaders = summary.headers;
+        firstSnapshot = summary.values;
+      }
       // An empty DOM alone can mean loading or a changed layout. Accept zero
       // only on the first page, with both Seller Center's explicit zero count
       // and its visible table empty state, and no active loading indicator.
@@ -974,10 +984,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         const orderId = String(row.orderId || '').trim();
         const rawStatus = String(row.status || '').trim();
         if (!orderId || !rawStatus) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Một dòng tóm tắt thiếu Order ID hoặc trạng thái.');
-        if (orderIds.has(orderId)) {
-          scanWarning = changedListNotice;
-          continue;
-        }
+        if (orderIds.has(orderId)) continue;
         orderIds.add(orderId);
         if (!matchesRequestedStatus(rawStatus, requestedStatus)) {
           if (pendingLabelIds?.has(orderId) && ['awaiting collection','shipped','in transit'].includes(normalizedOrderStatus(rawStatus))) {
@@ -1016,8 +1023,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
         await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
         const returned = await tableSnapshot(page, { maxRows: Infinity });
-        const returnedSignature = returned.values.map(item => `${item.orderId}\u001f${item.status}\u001f${item.placedAt}`).join('\u001e');
-        if (returnedSignature !== signature) {
+        if (!sameOrderSnapshot(returned.values, summary.values)) {
           scanWarning = changedListNotice;
           return result(false);
         }
@@ -1038,7 +1044,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           await handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
           await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
           const first = await tableSnapshot(page);
-          if (first.values.map(item => `${item.orderId}\u001f${item.status}\u001f${item.placedAt}`).join('\u001e') !== pageSignatures.values().next().value) {
+          if (!sameOrderSnapshot(first.values, firstSnapshot)) {
             scanWarning = changedListNotice;
           }
         }

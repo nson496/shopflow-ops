@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSellerCenterUiAdapter } from '../integrations/seller-center-ui.mjs';
+import { createSellerCenterUiAdapter, sameOrderSnapshot } from '../integrations/seller-center-ui.mjs';
 
 const locatorList = items => ({
   count: async () => items.length,
@@ -92,7 +92,14 @@ test('Puppeteer cell locator preserves status line breaks before canonical statu
   assert.equal(result.rows[0].status, 'Awaiting shipment');
 });
 
-test('full detail scan accepts an explicitly verified zero-result first page', async () => {
+test('order list comparison ignores row reordering and detects changed contents', () => {
+  const first = [
+    { orderId: '777777777777777681', status: 'Awaiting shipment', placedAt: '12/29/2026' },
+    { orderId: '777777777777777682', status: 'Awaiting shipment', placedAt: '12/29/2026' }
+  ];
+  assert.equal(sameOrderSnapshot(first,[...first].reverse()),true);
+  assert.equal(sameOrderSnapshot(first,[first[0],{...first[1],orderId:'777777777777777683'}]),false);
+});test('full detail scan accepts an explicitly verified zero-result first page', async () => {
   const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
   const page = fakePage({ headers, row: [] });
   page.$$ = async () => [];

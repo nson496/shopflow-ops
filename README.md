@@ -2,6 +2,11 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.16
+
+- Preview Seller Center chỉ đọc trang Orders đang mở và không bắt người dùng chạy chẩn đoán lại chỉ vì lượt trước từng cần nhân viên xử lý.
+- Khi xác minh danh sách sau khi mở chi tiết, ShopFlow bỏ qua thay đổi thứ tự dòng. Cảnh báo chỉ hiện khi nội dung mã đơn, trạng thái hoặc ngày đặt thay đổi.
+
 ## Bản 0.2.15
 
 - Nhận diện bảng Orders dựa vào cột mã đơn và trạng thái, kể cả khi TikTok tách tiêu đề và dữ liệu hoặc hiển thị bảng dạng lưới trên cửa sổ hẹp.
