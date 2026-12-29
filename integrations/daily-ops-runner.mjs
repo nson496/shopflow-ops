@@ -21,7 +21,7 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
       id: createId(), trigger, profileId:first.profileId, shopId:first.shopId,
       profileIds:selected.map(item=>item.profileId),targets:selected.map(item=>({profileId:item.profileId,shopId:item.shopId,profileName:item.profileName||'',shopName:item.shopName||''})),results:[],
       status: 'running', stage: 'Đang chuẩn bị',
-      startedAt: iso(now()), finishedAt: '', orderCount: 0, newOrderCount: 0,
+      startedAt: iso(now()), finishedAt: '', orderCount: 0, scannedOrderCount: 0, newOrderCount: 0,
       sheetWritten: 0, labelsUploaded: 0, labelsPending:0, notifications: [], errorCode: ''
     };
     const active = { snapshot: run };
@@ -40,8 +40,10 @@ export function createDailyOpsRunner({ syncOrders, resolveLabel, uploadLabel, sa
       if (sync?.preview) {
         summary.scanAvailable = true;
         summary.orderCount = Number(sync.preview.orderCount ?? sync.preview.orders?.length ?? 0);
+        summary.scannedOrderCount = Number(sync.preview.scannedOrderCount ?? summary.orderCount);
         summary.newOrderCount = newOrders.length;
         run.orderCount += summary.orderCount;
+        run.scannedOrderCount += summary.scannedOrderCount;
         run.newOrderCount += summary.newOrderCount;
       }
       if (!sync || sync.ok !== true || sync.status !== 'completed' || sync.sheetSync?.status !== 'written') {

@@ -34,6 +34,19 @@ test('reports missing Label in app result without attempting an upload', async (
   assert.equal(calls.upload.length, 0);
 });
 
+test('counts all scanned orders independently of the orders awaiting shipment', async () => {
+  const { runner, calls } = makeRunner({
+    syncOrders: async () => ({ ...completedSync(), preview: { scannedOrderCount: 18, orderCount: 0 } })
+  });
+  const { run } = await runner.run({ profileId: 'profile-1', shopId: 'shop-1' });
+  assert.equal(run.status, 'completed');
+  assert.equal(run.scannedOrderCount, 18);
+  assert.equal(run.results[0].scannedOrderCount, 18);
+  assert.equal(run.orderCount, 0);
+  assert.equal(run.newOrderCount, 0);
+  assert.equal(calls.upload.length, 0);
+});
+
 test('stops after uncertain Drive result and does not retry or upload later orders', async () => {
   const { runner, calls } = makeRunner({
     syncOrders: async () => completedSync([{ orderId: 'ORD-1' }, { orderId: 'ORD-2' }]),

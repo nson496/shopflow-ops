@@ -91,6 +91,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
           readOnly: true, profilePreserved: true, shop: { id: shopId, name: verified.shopName },
           page: { domain: parsed.hostname.toLowerCase(), url: parsed.href.slice(0, 400), title: String(await page.title().catch(() => '')).slice(0, 160) },
           orders: result.orders, pendingLabels: result.pendingLabels, orderCount: result.orders.length,
+          scannedOrderCount: result.scannedOrderCount ?? result.orders.length,
           lineItemCount: result.orders.reduce((total, order) => total + order.items.length, 0),
           reviewLineCount: result.orders.reduce((total, order) => total + order.items.filter(item => item.lineItemReview).length, 0),
           pagesRead: result.pagesRead, paginationComplete: result.paginationComplete, scanWarning: result.scanWarning || '',

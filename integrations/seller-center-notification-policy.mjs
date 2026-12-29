@@ -24,6 +24,8 @@ const INFORMATIONAL = [
 ];
 
 const DISMISS_ACTIONS = new Set(['close', 'dismiss', 'not now', 'đóng', 'bỏ qua', 'để sau']);
+const SHIPPING_RATE_NOTICE = /^(?:live )?shipping rate card (?:upgrade|update)\b/i;
+const INFORMATION_LINKS = new Set(['view details', 'learn more', 'see details', 'xem chi tiết', 'tìm hiểu thêm']);
 
 export function classifySellerCenterNotice({ role = '', text = '', actions = [] } = {}) {
   const content = normalize(text);
@@ -32,6 +34,12 @@ export function classifySellerCenterNotice({ role = '', text = '', actions = [] 
 
   if (HUMAN_VERIFICATION.some(pattern => pattern.test(content))) {
     return { ...base, category: 'human_verification' };
+  }
+  const inlineNotice = ['alert', 'banner', 'region'].includes(role);
+  if (inlineNotice && SHIPPING_RATE_NOTICE.test(content)) {
+    return actionNames.every(action => INFORMATION_LINKS.has(action) || DISMISS_ACTIONS.has(action))
+      ? { ...base, category: 'shipping_rate_banner', action: 'none' }
+      : { ...base, category: 'unsafe_confirmation' };
   }
   if (UNSAFE_ACTION.some(pattern => pattern.test(content)) || role === 'alertdialog') {
     return { ...base, category: 'unsafe_confirmation' };

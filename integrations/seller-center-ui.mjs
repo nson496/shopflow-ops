@@ -14,7 +14,12 @@ label: ['shipping label', 'label']
 };
 
 const normalize = value => String(value || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('en');
-const summaryStatuses = new Set(['awaiting shipment', 'awaiting collection', 'shipped', 'in transit', 'delivered', 'completed', 'cancelled', 'canceled', 'on hold', 'awaiting payment']);
+const awaitingShipmentLabels = new Set(['awaiting shipment', 'to ship', 'ready to ship']);
+const summaryStatuses = new Set([...awaitingShipmentLabels, 'awaiting collection', 'shipped', 'in transit', 'delivered', 'completed', 'cancelled', 'canceled', 'on hold', 'awaiting payment']);
+const matchesRequestedStatus = (status, wanted) => {
+  const label = normalize(status);
+  return !wanted || (wanted === 'awaiting shipment' ? awaitingShipmentLabels.has(label) : label === wanted);
+};
 function orderIdFromSummaryCell(value) {
   // The Seller Center list combines its order ID and timestamp in one cell.
   // This strict fallback is for preview only; ambiguous cells must stop.
@@ -128,7 +133,7 @@ async function challengeTextFound(page) {
 
 async function collectNoticeSurfaces(page) {
   if (typeof page?.$$ !== 'function') throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không thể kiểm tra thông báo theo accessibility role; dừng để nhân viên xem trang.');
-  const selector = '[role="alertdialog"], [role="dialog"], [aria-modal="true"], [role="alert"], [role="region"][aria-label*="banner" i], [role="region"][aria-label*="notification" i]';
+  const selector = 'dialog[open], [role="alertdialog"], [role="dialog"], [aria-modal="true"], [role="alert"], [role="region"][aria-label*="banner" i], [role="region"][aria-label*="notification" i]';
   let handles;
   try { handles = await page.$$(selector); }
   catch { throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không thể kiểm tra các vùng thông báo của trang; dừng để nhân viên xem.'); }
@@ -141,7 +146,9 @@ async function collectNoticeSurfaces(page) {
         const style = getComputedStyle(element);
         return {
           visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
-          role: element.getAttribute('role') || (element.getAttribute('aria-modal') === 'true' ? 'dialog' : (/banner/i.test(element.getAttribute('aria-label') || '') ? 'banner' : 'region')),
+          role: element.getAttribute('role') === 'alertdialog' ? 'alertdialog'
+            : element.getAttribute('aria-modal') === 'true' || element.matches?.('dialog[open]') ? 'dialog'
+            : element.getAttribute('role') || (/banner/i.test(element.getAttribute('aria-label') || '') ? 'banner' : 'region'),
           text: String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 2400)
         };
       });
@@ -284,6 +291,11 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       if (!surfaces.length) return events;
       const classified = surfaces.map(surface => {
         const result = classifySellerCenterNotice({ role: surface.role, text: surface.text, actions: surface.actions.map(action => action.name) });
+        if (result.category === 'shipping_rate_banner') {
+          return surface.actions.every(action => action.role === 'link' || action.role === 'button')
+            ? result : { ...result, category: 'unsafe_confirmation' };
+        }
+        if (['human_verification', 'unsafe_confirmation'].includes(result.category)) return result;
         if (surface.actions.some(action => action.role !== 'button')) return { ...result, safeToDismiss: false, category: 'ambiguous_notice' };
         return result;
       });
@@ -441,7 +453,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       if (candidate.normalizedHeaders[indexes.orderId] === 'order' && row.orderId) row.orderId = orderIdFromSummaryCell(row.orderId);
 
       const labelTarget = labelOrderId && row.orderId === labelOrderId && row.status === 'Awaiting collection';
-      const dailyTarget = pendingLabelIds?.has(row.orderId) || (pendingLabelIds && row.status === 'Awaiting shipment');
+      const dailyTarget = pendingLabelIds?.has(row.orderId) || (pendingLabelIds && awaitingShipmentLabels.has(normalize(row.status)));
       if ((labelTarget || dailyTarget) && !row.tracking) {
         const shipping = candidate.normalizedHeaders.indexOf('shipping method');
         if (shipping >= 0 && candidate.normalizedHeaders.lastIndexOf('shipping method') === shipping) {
@@ -464,7 +476,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       const orderId = String(row.orderId || '').trim();
       const statusLabel = String(row.status || '').trim();
       if (!orderId || !statusLabel) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Má»™t dÃ²ng Ä‘Æ¡n thiáº¿u Order ID hoáº·c Status; dá»«ng Ä‘á»ƒ nhÃ¢n viÃªn kiá»ƒm tra.');
-      if (requestedStatus && normalize(statusLabel) !== requestedStatus) continue;
+      if (!matchesRequestedStatus(statusLabel, requestedStatus)) continue;
       rows.push({
         orderId,
         status: statusLabel,
@@ -759,7 +771,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const changedListNotice = 'Danh sách đơn thay đổi trong lúc quét. Đã xử lý các đơn đọc được; lượt sau sẽ kiểm tra lại.';
     const result = paginationComplete => ({
       source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders,
-      pagesRead, paginationComplete, scanWarning, personalDataRead: false, writeEnabled: false
+      pagesRead, paginationComplete, scanWarning, scannedOrderCount: orderIds.size, personalDataRead: false, writeEnabled: false
     });
     while (pagesRead < pageLimit) {
       if (typeof onProgress === 'function') await onProgress(`Đọc trang ${pagesRead + 1}`);
@@ -783,7 +795,8 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         }).catch(() => false);
         if (verifiedEmpty === true) {
           if (typeof onProgress === 'function') await onProgress('Đã xác nhận danh sách có 0 đơn');
-          return { source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders, pagesRead: 1, paginationComplete: true, personalDataRead: false, writeEnabled: false };
+          pagesRead = 1;
+          return result(true);
         }
       }
       const signature = summary.values.map(row => `${row.orderId}\u001f${row.status}\u001f${row.placedAt}`).join('\u001e');
@@ -799,7 +812,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           continue;
         }
         orderIds.add(orderId);
-        if (requestedStatus && normalize(rawStatus) !== requestedStatus) {
+        if (!matchesRequestedStatus(rawStatus, requestedStatus)) {
           if (pendingLabelIds?.has(orderId) && ['awaiting collection','shipped','in transit'].includes(normalize(rawStatus))) {
             pendingLabels.push({orderId, tracking:row.tracking || ''});
           }

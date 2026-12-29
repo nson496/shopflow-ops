@@ -483,15 +483,28 @@ test('local read test observes passive banners without clicking and still blocks
   const originalStyle = globalThis.getComputedStyle;
   globalThis.getComputedStyle = () => ({ display: 'block', visibility: 'visible' });
   let role = 'alert';
+  let modal = false;
+  let action = 'View details';
+  const text = 'LIVE shipping rate card upgrade: The shipping fee will change.';
   const surface = {
-    evaluate: async fn => fn({ getBoundingClientRect: () => ({ width: 20, height: 20 }), getAttribute: key => key === 'role' ? role : null, innerText: 'Unknown notice', textContent: 'Unknown notice' }),
-    $$: async () => []
+    evaluate: async fn => fn({ getBoundingClientRect: () => ({ width: 20, height: 20 }),
+      getAttribute: key => key === 'role' ? role : key === 'aria-modal' && modal ? 'true' : null, innerText: text }),
+    $$: async () => [{ evaluate:async fn=>fn({
+      getBoundingClientRect:()=>({width:20,height:20}),getAttribute:()=>null,
+      tagName: action === 'View details' ? 'A' : 'BUTTON', innerText:action
+    }) }]
   };
   const page = fakePage({ headers, row: [] });
   page.$$ = async selector => selector.includes('[role="alertdialog"]') ? [surface] : [];
   try {
     const events = await adapter.handleNotifications({ page, maxDismissals: 0, ignorePassiveBanners: true });
     assert.deepEqual(events, [{ category: 'passive_notice', action: 'observed' }]);
+    action = 'Confirm';
+    await assert.rejects(adapter.handleNotifications({ page, maxDismissals: 0, ignorePassiveBanners: true }), error => error.code === 'SELLER_CENTER_NOTICE_WAITING_STAFF');
+    action = 'View details';
+    modal = true;
+    await assert.rejects(adapter.handleNotifications({ page, maxDismissals: 0, ignorePassiveBanners: true }), error => error.code === 'SELLER_CENTER_NOTICE_WAITING_STAFF');
+    modal = false;
     role = 'dialog';
     await assert.rejects(adapter.handleNotifications({ page, maxDismissals: 0, ignorePassiveBanners: true }), error => error.code === 'SELLER_CENTER_NOTICE_WAITING_STAFF');
   } finally { globalThis.getComputedStyle = originalStyle; }
@@ -566,6 +579,7 @@ test('local read validates the numbered order pager, including the last page and
   assert.equal(result.pagesRead,2);
   assert.equal(result.paginationComplete,true);
   assert.deepEqual(result.orders,[]);
+  assert.equal(result.scannedOrderCount,2);
   const changed = await make({changeFirstPage:true}).run();
   assert.equal(changed.pagesRead,2);
   assert.equal(changed.paginationComplete,true);
