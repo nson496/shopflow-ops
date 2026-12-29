@@ -187,13 +187,19 @@ export function readUsOrderCards({cards, count, created, orderId}) {
   const items = cards.map(card => {
     const lines = card.split('\n').map(s=>s.trim()).filter(Boolean);
     const skuId = lines[0]?.match(/^SKU ID:\s*(\d{12,24})$/)?.[1];
-    const sellerSku = lines.find(line=>line.startsWith('Seller SKU:'))?.match(/^Seller SKU:\s*([A-Za-z0-9_.-]{1,100})$/)?.[1];
-    const quantity = lines.find(line=>/^\$[\d,.]+\s*x\s*\d+$/.test(line))?.match(/x\s*(\d+)$/)?.[1];
-    const names = lines.slice(1).filter(line=>!line.startsWith('Seller SKU:') && !/^\$[\d,.]+\s*x\s*\d+$/.test(line));
-    if (!skuId || !sellerSku || unique.has(skuId) || !quantity || Number(quantity)<1 || names.length!==2) invalid();
+    const skuIndex = lines.findIndex(line => line.startsWith('Seller SKU:'));
+    const sellerSku = lines[skuIndex]?.match(/^Seller SKU:\s*(.{1,100})$/)?.[1];
+    const priceQuantity = /^\$[\d,.]+\s*[x×]\s*(\d+)$/;
+    const quantities = lines.map(line => line.match(priceQuantity)).filter(Boolean);
+    const quantityIndex = lines.findIndex(line => priceQuantity.test(line));
+    const quantity = Number(quantities[0]?.[1]);
+    // Product labels precede the SKU and price. Status badges below the price are not product names.
+    const names = lines.slice(1, Math.min(skuIndex, quantityIndex));
+    if (!skuId || !sellerSku || unique.has(skuId) || quantities.length !== 1
+      || !Number.isSafeInteger(quantity) || quantity < 1 || names.length < 1 || names.length > 2) invalid();
     unique.add(skuId);
     // One package with unique SKU IDs. This key is scoped to the order by the writer.
-    return {lineId:'sku:'+skuId, product:names[0],variant:names[1],sku:sellerSku,quantity:Number(quantity),lineItemReview:false};
+    return {lineId:'sku:'+skuId, product:names[0],variant:names[1] || '',sku:sellerSku,quantity,lineItemReview:false};
   });
   if (items.reduce((sum,item)=>sum+item.quantity,0)!==count) invalid();
   return {source:'seller-center-ui',scope:'visible-order-detail',orderId,placedAt,items,lineItemCount:items.length,
@@ -644,15 +650,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       const matches = summary.values.map((row, index) => ({ row, record: summary.rowRecords[index] })).filter(item => item.row.orderId === targetOrderId);
       if (matches.length > 1) throw fail('SELLER_CENTER_ORDER_ID_AMBIGUOUS', 'ID đơn xuất hiện nhiều lần trên trang; dừng để tránh mở nhầm.');
       if (matches.length === 1) { matchingOrder = matches[0]; break; }
-      let next;
-      try { next = roleLocator(page, 'button', { name: /^(next|next page)$/i }); }
-      catch { throw fail('SELLER_CENTER_PAGINATION_UNVERIFIED', 'Không kiểm tra được nút Next khi tìm Order ID.'); }
-      const nextCount = await next.count();
-      if (nextCount !== 1) throw fail(nextCount > 1 ? 'SELLER_CENTER_PAGINATION_UNCERTAIN' : 'SELLER_CENTER_ORDER_NOT_VISIBLE', nextCount > 1
-        ? 'Có nhiều nút Next; dừng thay vì chuyển sang trang không xác định.'
-        : 'Không tìm thấy ID đơn trong các trang đã mở; không thể xác minh còn trang tiếp theo.');
+      const next = await orderPageControl(page, pagesRead + 1);
       if (await next.isDisabled()) throw fail('SELLER_CENTER_ORDER_NOT_VISIBLE', 'ID đơn không có trong các trang của danh sách đang mở.');
       await next.click();
+      if (next.waitForPage) await next.waitForPage(pagesRead + 2);
       try { if (typeof page.waitForNetworkIdle === 'function') await page.waitForNetworkIdle({ idleTime: 350, timeout: 5000 }); }
       catch { /* The changed-page check below decides whether the read can continue. */ }
       let changed = false;
@@ -705,7 +706,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       try {
         try {
           await detailPage.goto(linkUrl.href,{waitUntil:'domcontentloaded',timeout:30000});
-          await detailPage.waitForFunction(()=>document.body.innerText.includes('Seller SKU:') || document.querySelector('table tbody tr'),{timeout:25000});
+          await detailPage.waitForFunction(()=>document.body.innerText.includes('Seller SKU:') || document.querySelector('table tbody tr'),{timeout:12000});
         } catch (error) {
           // Surface a challenge or a real confirmation even when no item rows can load behind it.
           await handleNotifications({page:detailPage,expectedShopId:shopId,expectedShopName:shopName,maxDismissals:0,ignorePassiveBanners:true});
@@ -719,6 +720,9 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         const detail=await readOrderDetailPreview({page:detailPage,orderId:targetOrderId,maxRows});
         return {...detail,openedViaOrderLink:true,separateTab:true,orderStatus:matchingOrder.row.status,
           placedAt:detail.placedAt||matchingOrder.row.placedAt,tracking:matchingOrder.row.tracking||'',labelAvailable:matchingOrder.row.labelAvailable===true};
+      } catch (error) {
+        error.detailsInSeparateTab = true;
+        throw error;
       } finally { await detailPage.close(); }
     }
     try { await candidates[0].link.click(); }
@@ -799,13 +803,18 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     return next;
   }
 
-  async function readAllOrderDetails({ page, pendingLabelIds, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress } = {}) {
+  async function readAllOrderDetails({ page, pendingLabelIds, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress, skipUnavailableDetails = false } = {}) {
     await inspectPage(page);
     const orderLimit = Number(maxOrders), pageLimit = Number(maxPages);
     if (!Number.isInteger(orderLimit) || orderLimit < 1 || orderLimit > 5000) throw fail('SELLER_CENTER_ORDER_LIMIT_INVALID', 'Giới hạn đọc đơn phải từ 1 đến 5.000.');
     if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 500) throw fail('SELLER_CENTER_PAGE_LIMIT_INVALID', 'Giới hạn trang phải từ 1 đến 500.');
     const requestedStatus = normalize(status);
     const orders = [];
+    const detailIssues = [];
+    const unavailableDetailCodes = new Set([
+      'SELLER_CENTER_ORDER_DETAIL_OPEN_FAILED','SELLER_CENTER_ORDER_DETAIL_LAYOUT_CHANGED',
+      'SELLER_CENTER_QUANTITY_UNMAPPED','SELLER_CENTER_DUPLICATE_LINE_ITEM','SELLER_CENTER_LINE_ITEMS_MISSING'
+    ]);
     const pendingLabels = [];
     const scannedOrders = new Set();
     const matchedOrders = new Set();
@@ -820,7 +829,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     });
     const progress = async message => { if (typeof onProgress === 'function') await onProgress(message, counts()); };
     const result = paginationComplete => ({
-      source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders,
+      source: 'seller-center-ui', orders, pendingLabels, detailIssues, headers: firstHeaders,
       ...counts(), paginationComplete, scanWarning, personalDataRead: false, writeEnabled: false
     });
     while (pagesRead < pageLimit) {
@@ -878,7 +887,14 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         }
         if (orders.length >= orderLimit) throw fail('SELLER_CENTER_ORDER_LIMIT_REACHED', `Đã đạt giới hạn ${orderLimit} đơn; chưa đọc đủ danh sách.`);
         await progress(`Đọc chi tiết đơn ${orderId} · trang ${pagesRead}`);
-        const detail = await openOrderAndReadDetailPreview({ page, orderId, shopId, shopName, maxRows: 100 });
+        let detail;
+        try { detail = await openOrderAndReadDetailPreview({ page, orderId, shopId, shopName, maxRows: 100 }); }
+        catch (error) {
+          error.orderId = orderId;
+          if (!skipUnavailableDetails || !error.detailsInSeparateTab || !unavailableDetailCodes.has(error.code)) throw error;
+          detailIssues.push({orderId, status:rawStatus, code:error.code, message:error.message});
+          continue;
+        }
         if (detail.orderId !== orderId || detail.openedViaOrderLink !== true) throw fail('SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED', 'Chi tiết đơn mở ra không khớp Order ID của dòng tóm tắt.');
         const normalizedStatus = /awaiting shipment|to ship|ready to ship|awaiting collection/.test(normalize(rawStatus)) ? 'awaiting_shipment'
           : /in transit|shipped/.test(normalize(rawStatus)) ? 'in_transit'

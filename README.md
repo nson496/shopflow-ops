@@ -2,6 +2,12 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.12
+
+- Đọc SKU và số lượng của đơn có thêm trạng thái bên dưới giá, ví dụ đơn đã hủy.
+- Nút đồng bộ ở **Profile & hàng đợi** quét danh sách nhưng chỉ ghi đơn Chờ gửi. Preview vẫn đọc các trạng thái khác và liệt kê đơn lịch sử chưa có dữ liệu chi tiết.
+- Khi lỗi, app báo mã đơn hoặc bước đã dừng cùng số lượng đã quét.
+
 ## Bản 0.2.11
 
 - Auto đợi trang Orders ổn định và thử đọc lại nếu TikTok đang tải lại. Nếu TikTok yêu cầu đăng nhập, xác minh hoặc xác nhận, lượt vẫn dừng ngay.

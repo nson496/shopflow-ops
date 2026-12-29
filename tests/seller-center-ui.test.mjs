@@ -618,4 +618,11 @@ test('US order cards require distinct SKU IDs and the complete item count', asyn
   assert.notEqual(result.items[0].lineId,result.items[1].lineId);
   assert.throws(()=>readUsOrderCards({...input,count:3}));
   assert.throws(()=>readUsOrderCards({...input,cards:[cards[0],cards[0]]}));
+  const canceled = readUsOrderCards({...input,count:1,cards:[
+    'SKU ID: 123456789012\nProduct name\nMedium\nSeller SKU: SET-01\n$34.78 x 1\nCanceled'
+  ]});
+  assert.deepEqual(canceled.items.map(item=>[item.product,item.variant,item.quantity]), [['Product name','Medium',1]]);
+  assert.throws(()=>readUsOrderCards({...input,count:1,cards:[
+    'SKU ID: 123456789012\nProduct name\nSeller SKU: SET-01\n$34.78 x 1\n$34.78 x 2'
+  ]}));
 });

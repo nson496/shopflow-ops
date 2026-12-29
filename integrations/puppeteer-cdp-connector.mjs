@@ -113,13 +113,14 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
         matchingTabCount: matches.length,
         inspectedTabCount: Math.min(matches.length, 20),
         page: matches.length === 1 ? matches[0] : null,
-        openOrders: async () => {
+        openOrders: async ({ newestFirst = false } = {}) => {
           if (hosts.length !== 1 || !pathnameMatches('https://' + hosts[0] + '/order', paths, prefixes)) {
             throw safeError('SELLER_CENTER_PAGE_REQUIRED', 'Chưa có cấu hình trang Orders.');
           }
           const page = await browser.newPage();
           try {
-            await page.goto('https://' + hosts[0] + '/order?selected_sort=1&tab=all&view_mode=orders',
+            const sort = newestFirst ? '6' : '1';
+            await page.goto('https://' + hosts[0] + '/order?selected_sort=' + sort + '&tab=all&view_mode=orders',
               {waitUntil:'domcontentloaded',timeout:25000});
             await page.waitForSelector('table tbody tr', {timeout:18000});
             await page.waitForNetworkIdle?.({idleTime:450, timeout:3500}).catch(() => {});
@@ -150,15 +151,25 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
     }
   }
 
-  async function connectDaily({ browserWSEndpoint }) {
+  async function connectDaily({ browserWSEndpoint, signal, newestFirst = false }) {
+    signal?.throwIfAborted();
     const inspected = await inspect({browserWSEndpoint});
+    let page;
     try {
-      const page = await inspected.openOrders();
-      return {page, disconnect: async () => {
-        try { await page.close(); }
-        finally { await inspected.disconnect(); }
-      }};
+      signal?.throwIfAborted();
+      page = await inspected.openOrders({newestFirst});
+      signal?.throwIfAborted();
+      let cleanup;
+      const disconnect = () => {
+        signal?.removeEventListener('abort', onAbort);
+        cleanup ||= page.close().finally(() => inspected.disconnect());
+        return cleanup;
+      };
+      const onAbort = () => { void disconnect().catch(() => {}); };
+      signal?.addEventListener('abort', onAbort, { once:true });
+      return {page, disconnect};
     } catch (error) {
+      try { await page?.close(); } catch {}
       await inspected.disconnect();
       throw error;
     }

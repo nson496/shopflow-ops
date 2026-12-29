@@ -368,14 +368,16 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
         && (result.preview?.paginationComplete === true || Boolean(result.preview?.scanWarning))
         && result.sheetSync?.status === 'written';
       if (!syncSucceeded) {
+        const orderPrefix = result?.error?.orderId ? `Đơn ${result.error.orderId}: ` : '';
         const message = cleanText(
-          result?.sheetSync?.message || result?.error?.message || 'Chưa xác nhận đủ kết quả đọc Seller Center và ghi Google Sheet.',
+          orderPrefix + (result?.sheetSync?.message || result?.error?.message || 'Chưa xác nhận đủ kết quả đọc Seller Center và ghi Google Sheet.'),
           300
         );
         job.error = job.runStopRequested ? 'Đã yêu cầu dừng; không có xác nhận ghi Sheet hoàn tất.' : message;
         job.orderSyncAttempt = {
           status: 'not_completed', finishedAt: new Date().toISOString(), message,
-          readOrders: Number(result?.preview?.orderCount) || 0,
+          readOrders: Number(result?.preview?.orderCount ?? result?.readProgress?.orderCount) || 0,
+          scannedOrders: Number(result?.preview?.scannedOrderCount ?? result?.readProgress?.scannedOrderCount) || 0,
           readLines: Number(result?.preview?.lineItemCount) || 0,
           sheetStatus: cleanText(result?.sheetSync?.status || result?.status || 'unknown', 40)
         };

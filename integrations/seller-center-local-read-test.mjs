@@ -38,14 +38,14 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
         if (disconnectError) throw fail('CDP_DISCONNECT_FAILED', 'Không xác nhận được đã ngắt CDP; kiểm tra kết nối trước khi chạy lại.');
       }
     },
-    async runOrderDetail({ profileId, shopId, shopName, orderId, maxRows = 20 } = {}) {
+    async runOrderDetail({ profileId, shopId, shopName, orderId, maxRows = 20, freshOrders = false } = {}) {
       if (typeof uiAdapter.openOrderAndReadDetailPreview !== 'function') throw fail('SELLER_CENTER_ORDER_DETAIL_PREVIEW_UNAVAILABLE', 'Adapter chưa có bước mở và đọc chi tiết đơn chỉ đọc.');
       const targetOrderId = String(orderId || '').trim();
       if (!targetOrderId) throw fail('SELLER_CENTER_ORDER_ID_REQUIRED', 'Nhập ID đơn cần đối chiếu trước khi đọc chi tiết.');
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc chi tiết đơn.');
       if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
-      const attached = await connector.connect({ browserWSEndpoint: existing.browserWSEndpoint });
+      const attached = freshOrders ? await connector.connectDaily({...existing,newestFirst:true}) : await connector.connect(existing);
       let disconnectError;
       try {
         const page = attached.page;
@@ -71,26 +71,30 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
         if (disconnectError) throw fail('CDP_DISCONNECT_FAILED', 'Không xác nhận được đã ngắt CDP; kiểm tra kết nối trước khi chạy lại.');
       }
     },
-    async runAllOrders({ pendingLabelIds, profileId, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress, signal } = {}) {
+    async runAllOrders({ pendingLabelIds, profileId, shopId, shopName, status = '', maxOrders = 5000, maxPages = 500, onProgress, signal, freshOrders = false, skipUnavailableDetails = false } = {}) {
       if (typeof uiAdapter.readAllOrderDetails !== 'function') throw fail('SELLER_CENTER_BULK_ORDER_READ_UNAVAILABLE', 'Adapter chưa có luồng đọc toàn bộ chi tiết đơn chỉ đọc.');
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       signal?.throwIfAborted();
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc toàn bộ đơn.');
       if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
-      const attached = pendingLabelIds ? await connector.connectDaily(existing) : await connector.connect({ ...existing, signal });
+      const connection = { ...existing, signal };
+      const attached = pendingLabelIds || freshOrders
+        ? await connector.connectDaily({...connection,newestFirst:freshOrders && !pendingLabelIds})
+        : await connector.connect(connection);
       let disconnectError;
       try {
         const page = attached.page;
         if (typeof onProgress === 'function') await onProgress('Xác minh tab Seller Center và shop');
         const notices = await uiAdapter.handleNotifications({ page, expectedShopId: shopId, expectedShopName: shopName, maxDismissals: 0, ignorePassiveBanners: true });
         const verified = await uiAdapter.verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
-        const result = await uiAdapter.readAllOrderDetails({ page, pendingLabelIds, shopId, shopName, status, maxOrders, maxPages, onProgress });
+        const result = await uiAdapter.readAllOrderDetails({ page, pendingLabelIds, shopId, shopName, status, maxOrders, maxPages, onProgress, skipUnavailableDetails });
         const parsed = new URL(page.url());
         parsed.username = ''; parsed.password = ''; parsed.search = ''; parsed.hash = '';
         return {
           readOnly: true, profilePreserved: true, shop: { id: shopId, name: verified.shopName },
           page: { domain: parsed.hostname.toLowerCase(), url: parsed.href.slice(0, 400), title: String(await page.title().catch(() => '')).slice(0, 160) },
           orders: result.orders, pendingLabels: result.pendingLabels, orderCount: result.orders.length,
+          detailIssues: result.detailIssues || [],
           scannedOrderCount: result.scannedOrderCount ?? result.orders.length,
           matchingOrderCount: result.matchingOrderCount ?? result.orders.length,
           awaitingCollectionCount: result.awaitingCollectionCount,
