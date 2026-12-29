@@ -110,3 +110,39 @@ test('a stop requested during read finishes as stopped after the current sync re
   assert.equal(outcome.completed, true);
   assert.equal(outcome.job.status, 'stopped');
 });
+
+test('a confirmed job finishes when its AdsPower profile was already closed by the user', async () => {
+  let stopCalls = 0;
+  // The profile was open when the job started, then the user closed it before confirmation.
+  const state = { adsPower: { mode: 'adspower_api', platformLiveEnabled: false, profiles: [{ id: 'p', name: 'P', shopId: 's', platform: 'TikTok Shop', region: 'US' }], jobs: [] } };
+  const reconciler = createJobCoordinator({ getState: () => state, persist: async () => {}, profileAdapter: {
+    openProfile: async () => ({ opened: true, alreadyActive: false }),
+    closeProfile: async () => { stopCalls++; throw new Error('AdsPower refused stop'); },
+    inspectExistingBrowserSession: async () => ({ apiReachable: true, profileOpen: false })
+  } });
+  const started = await reconciler.start({ profileIds: ['p'], type: 'order_check', targetSuccesses: 1 });
+  await reconciler.record(started.jobs[0].id, { shopVerified: true, verified: true, outcome: 'success' });
+  assert.equal(started.jobs[0].status, 'completed');
+  assert.equal(stopCalls, 0);
+  assert.equal(started.jobs[0].closeError, '');
+});
+
+test('a verified close error is reconciled after the user closes the profile', async () => {
+  let profileOpen = true;
+  const state = { adsPower: { mode: 'adspower_api', platformLiveEnabled: false, profiles: [{ id: 'p', name: 'P', shopId: 's', platform: 'TikTok Shop', region: 'US' }], jobs: [] } };
+  const coordinator = createJobCoordinator({ getState: () => state, persist: async () => {}, profileAdapter: {
+    openProfile: async () => ({ opened: true, alreadyActive: false }),
+    closeProfile: async () => { throw new Error('AdsPower refused stop'); },
+    inspectExistingBrowserSession: async () => ({ apiReachable: true, profileOpen })
+  } });
+  const started = await coordinator.start({ profileIds: ['p'], type: 'order_check', targetSuccesses: 1 });
+  const job = started.jobs[0];
+  await coordinator.record(job.id, { shopVerified: true, verified: true, outcome: 'success' });
+  assert.equal(job.status, 'close_error');
+  await coordinator.reconcileClosedProfiles();
+  assert.equal(job.status, 'close_error');
+  profileOpen = false;
+  await coordinator.reconcileClosedProfiles();
+  assert.equal(job.status, 'completed');
+  assert.equal(job.closeError, '');
+});

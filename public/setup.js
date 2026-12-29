@@ -7,6 +7,7 @@ window.ShopFlowSetup = (() => {
     if (!config) return '<div class="notice-box">Chưa tải được cấu hình. Bấm làm mới để thử lại.</div>';
     const g = config.google, s = config.sheets, r = config.rpa;
     const profiles = (data.adsPower?.profiles || []).filter(p => p.platform === 'TikTok Shop' && data.shops.some(shop => shop.id === p.shopId && shop.state !== 'removed' && String(shop.market).toUpperCase() === String(p.region).toUpperCase()));
+    const unlinkedShops = data.shops.filter(shop=>shop.state!=='removed'&&!profiles.some(p=>p.shopId===shop.id));
     return `<section class="panel setup-wizard"><div class="panel-head"><div><h2 class="panel-title">Thiết lập Google, Sheet và RPA</h2><p class="panel-caption">Lưu từng phần ngay tại đây. App tự áp dụng và giữ cấu hình trên máy này.</p></div><span class="pill green">Không cần sửa file</span></div>
     <div class="setup-grid"><form class="setup-card" data-setup-section="google" autocomplete="off"><h3>1. Key Google</h3><p>Dùng OAuth Client loại Web application từ Google Cloud.</p>
       ${field('clientId','Google Client ID',g.clientId,'placeholder="…apps.googleusercontent.com" spellcheck="false"')}
@@ -27,6 +28,7 @@ window.ShopFlowSetup = (() => {
       <div class="settings-actions"><button class="btn" type="button" data-action="google-pick-folder" ${data.integrations?.google?.connected?'':'disabled'}>Cấp quyền thư mục Label</button><button class="btn" type="button" data-action="google-check" ${data.integrations?.google?.connected?'':'disabled'}>Kiểm tra kết nối</button><button class="btn" type="button" data-action="read-headers" ${data.integrations?.google?.connected?'':'disabled'}>Đọc header Sheet</button></div><div class="setup-feedback" role="status"></div>
     </form>
     <form class="setup-card setup-wide" data-setup-section="rpa" autocomplete="off"><h3>3. RPA luôn bật</h3><p>RPA được giữ bật khi cài mới và cập nhật. Chọn profile đã liên kết shop trong <a href="#ops">Profile & hàng đợi</a>. App tự lấy Shop ID và thị trường.</p>
+      ${unlinkedShops.length?`<p class="setup-help">Shop đã thêm nhưng chưa liên kết profile: <strong>${unlinkedShops.map(shop=>e(shop.name)).join(', ')}</strong>. <a href="#ops">Liên kết profile AdsPower</a> để chọn chạy.</p>`:''}
       <div class="setup-two"><label class="setup-field"><span>Profile → Shop</span><select name="profileId"><option value="">${profiles.length?'Chọn profile':'Chưa có profile liên kết · thiết lập ở Profile & hàng đợi'}</option>${profiles.map(p=>`<option value="${e(p.id)}" ${p.id===r.profileId?'selected':''}>${e(p.name||p.id)} → ${e(data.shops.find(shop=>shop.id===p.shopId)?.name)} · ${e(p.region)}</option>`).join('')}</select></label>
       ${field('host','Tên miền Seller Center',r.host,'placeholder="seller-us.tiktok.com · không kèm https://" spellcheck="false"')}</div>
       <details><summary>AdsPower API key · chỉ khi AdsPower yêu cầu</summary>${field('apiKey',r.apiKeySaved?'API key · đã lưu, để trống để giữ nguyên':'API key AdsPower','','type="password" autocomplete="new-password"')}</details>

@@ -2,10 +2,14 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
-## Bản 0.2.5
+## Bản 0.2.6
 
 - RPA, AdsPower Local API và ghi đơn vào Sheet mặc định bật khi cài mới hoặc cập nhật.
 - Không yêu cầu tick xác nhận hay nhập tham chiếu cấp quyền tự động hóa trên từng máy/shop.
+- Mọi profile AdsPower đã liên kết đúng shop/thị trường đều dùng được RPA đọc đơn; không bị giới hạn ở profile đã chọn lần trước trong Cài đặt.
+- Thêm shop lưu ngay vào workspace, chặn tên trùng cùng thị trường; liên kết profile giữ sau khi tải lại và shop mới xuất hiện ở phần chọn RPA.
+- Nếu AdsPower từ chối lệnh đóng nhưng profile đã được đóng thật, app tự nhận diện và kết thúc job đã xác minh; nếu chưa đóng, app tiếp tục báo lỗi thay vì nhận hoàn thành sai.
+- Sau lượt tự động, app hiện báo cáo nổi với số đơn mới (kể cả bằng 0), dòng Sheet, Label Drive và trạng thái kết thúc.
 - Chọn profile đã liên kết đúng shop và thị trường để xác định tài khoản cần chạy. Việc chọn tài khoản không phải xác nhận cấp quyền.
 - Giữ key, token, dữ liệu và cấu hình hiện có khi cập nhật. Bộ cài mới không chứa key, token, shop hay đơn thật của người dùng.
 - Sửa nhận diện danh sách 0 đơn và trạng thái đơn có dòng đếm hạn “Ship in…”.
@@ -19,7 +23,7 @@
 5. Lưu link Sheet, tên tab và link thư mục Drive. Chọn **Cấp quyền thư mục Label** để cấp quyền cho thư mục cũ nếu cần, rồi **Kiểm tra kết nối** và **Đọc header Sheet**.
 6. Mở AdsPower. Local API thường là `http://local.adspower.net:50325`. Chỉ nhập API key nếu AdsPower đang yêu cầu xác minh API.
 7. Trong **Profile & hàng đợi**, làm mới danh sách và liên kết profile với đúng shop/thị trường. Đăng nhập Seller Center trong profile đó.
-8. Trong Cài đặt, chọn profile cần chạy ở phần RPA rồi lưu. Host mặc định là `seller-us.tiktok.com`; đổi khi dùng đúng Seller Center của thị trường khác.
+8. Trong Cài đặt, chọn profile cần chạy **luồng hằng ngày** ở phần RPA rồi lưu. Các profile đã liên kết khác vẫn dùng được RPA đọc đơn. Host mặc định là `seller-us.tiktok.com`; đổi khi dùng đúng Seller Center của thị trường khác.
 9. Vào **Automation Center → Chạy lượt ngay**. App hiển thị tiến độ, số dòng Sheet và số Label Drive, rồi báo hoàn tất và kết thúc lượt chạy.
 
 Key Google không thay thế đăng nhập OAuth, quyền Sheet/Drive hoặc phiên đăng nhập TikTok. Các tài nguyên được kiểm tra trước khi ghi. Lịch hằng ngày được cấu hình riêng theo giờ người dùng chọn và cần app/backend đang chạy.

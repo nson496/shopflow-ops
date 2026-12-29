@@ -49,8 +49,34 @@
   let allOrdersTestResult = null;
   let allOrdersTestStatus = '';
   let allOrdersSyncResult = null;
+  const reportedRuns = new Set();
+  let observedDailyRun;
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  function showReport(title, rows, notice = '') {
+    const root=document.querySelector('#modal-root');if(!root)return;
+    root.innerHTML=`<div class="modal-scrim" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header class="modal-head"><div><h2>${esc(title)}</h2><p>ShopFlow đã kết thúc lượt xử lý.</p></div><button class="icon-button" data-action="close-modal" aria-label="Đóng">×</button></header><div class="modal-body"><ul>${rows.map(([label,value])=>`<li><strong>${esc(label)}:</strong> ${esc(value)}</li>`).join('')}</ul>${notice?`<p class="notice-box">${esc(notice)}</p>`:''}</div><footer class="modal-foot"><button class="btn btn-primary" data-action="close-modal">Đã xem báo cáo</button></footer></section></div>`;
+  }
+  function showDailyReport(run) {
+    if(!run||run.status==='running'||reportedRuns.has(run.id))return;
+    reportedRuns.add(run.id);
+    const done=run.status==='completed';
+    showReport(done?'Lượt tự động đã hoàn thành':'Lượt tự động cần xem lại',[
+      ['Profile / Shop',`${run.profileName||run.profileId||''} / ${run.shopName||run.shopId||''}`],
+      ['Đơn đã quét',run.orderCount??run.ordersRead??0],
+      ['Đơn mới',run.newOrderCount??run.newOrders??0],
+      ['Google Sheet',`${run.sheetWritten||0} dòng đã ghi`],
+      ['Google Drive',`${run.labelsUploaded||0} Label đã lưu`],
+      ['Label còn chờ',run.labelsPending||0],
+      ['Trạng thái',done?'Hoàn thành và đã dừng':run.status]
+    ],(run.notifications||[]).map(item=>item.message).filter(Boolean).slice(0,3).join(' ' )||(done?(Number(run.newOrderCount??run.newOrders??0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.'):'Có phần chưa xác minh xong; app không báo hoàn thành sai.'));
+  }
+  function observeDailyRun(run) {
+    if(observedDailyRun===undefined){observedDailyRun={id:run?.id||'',status:run?.status||''};return;}
+    if(!run)return;
+    if(run.id!==observedDailyRun.id||observedDailyRun.status==='running'&&run.status!=='running')showDailyReport(run);
+    observedDailyRun={id:run.id,status:run.status};
+  }
   const api = async (url, body = {}) => {
     const response = await fetch(url, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) });
     const result = await response.json().catch(() => ({}));
@@ -81,7 +107,12 @@
   };
   const refreshApp = () => window.dispatchEvent(new Event('shopflow:refresh'));
   const selected = () => [...selectedProfileIds];
-  const currentProfiles = data => profilesSnapshot || data.adsPower?.profiles || [];
+  const currentProfiles = data => {
+    const saved = data.adsPower?.profiles || [];
+    if (!profilesSnapshot) return saved;
+    const byId = new Map(saved.map(profile => [profile.id, profile]));
+    return profilesSnapshot.map(profile => ({ ...profile, ...byId.get(profile.id), available: profile.available }));
+  };
   const statusBadge = (status, mode) => {
     const type = status === 'running' ? 'teal' : status === 'ready' ? 'green' : status === 'needs_login' ? 'amber' : status === 'connection_error' || status === 'unavailable' ? 'red' : 'neutral';
     return `<span class="ops-status ${type}">${esc(profileStatus[status] || status || (mode === 'manual' ? 'Sẵn sàng' : 'Chưa kiểm tra'))}</span>`;
@@ -160,11 +191,12 @@
     const selectedRows = profiles.filter(profile => selectedProfileIds.has(profile.id));
     const readyForStart = selectedRows.length > 0 && selectedRows.every(profile => profile.available !== false && profile.shopId && profile.platform && profile.region && profile.status !== 'needs_login');
     const localReadTest = data.integrations?.sellerCenterLocalReadTest;
-    const localReadTestProfile = localReadTest?.enabled ? profiles.find(profile => profile.id === localReadTest.profileId && profile.shopId === localReadTest.shopId) : null;
+    const mappedProfiles=profiles.filter(profile=>profile.platform==='TikTok Shop'&&data.shops.some(shop=>shop.id===profile.shopId&&shop.state!=='removed'&&String(shop.market).toUpperCase()===String(profile.region).toUpperCase()));
+    const localReadTestProfile = localReadTest?.enabled ? mappedProfiles.find(profile=>selectedProfileIds.has(profile.id))||mappedProfiles.find(profile=>profile.id===localReadTest.profileId)||mappedProfiles[0] : null;
     const localReadTestShop = localReadTestProfile ? data.shops.find(shop => shop.id === localReadTestProfile.shopId) : null;
     const orderSyncGateNote = [
-      !localReadTest?.enabled && 'Seller Center RPA đọc đang khóa',
-      !localReadTest?.googleOrderWritesEnabled && 'Google Sheet write gate đang khóa',
+      !localReadTest?.enabled && 'Chưa chọn profile/shop để chạy RPA',
+      !localReadTest?.googleOrderWritesEnabled && 'Cần kiểm tra cấu hình Google Sheet',
       !localReadTest?.googleConnected && 'Google OAuth chưa kết nối'
     ].filter(Boolean).join(' · ');
     const detailMatchesCurrentSelection = Boolean(orderDetailTestResult && localReadTestProfile && localReadTestShop && orderDetailTestResult.profileId === localReadTestProfile.id && orderDetailTestResult.shopId === localReadTestShop.id);
@@ -179,13 +211,13 @@
     const bulkSyncMarkup = bulkSync ? `<div class="ops-inline-note">ShopFlow: ${esc(bulkSync.appSync?.added || 0)} đơn mới · ${esc(bulkSync.appSync?.updated || 0)} đã cập nhật · ${esc(bulkSync.appSync?.ambiguous || 0)} cần rà soát. ${esc(sheetSyncLabel)}<br>Nguồn: ${esc(bulkSync.shop?.name || '')} · Profile ${esc(bulkSync.profile?.name || bulkSync.profile?.id || '')}.</div>` : '';
     const bulkPreviewMarkup = bulkPreview ? `<div class="ops-bulk-order-preview"><strong>Đọc ${esc(bulkPreview.preview?.orderCount || 0)} đơn · ${esc(bulkPreview.preview?.lineItemCount || 0)} dòng · ${esc(bulkPreview.preview?.pagesRead || 0)} trang</strong><small>${bulkPreview.preview?.paginationComplete ? 'Đã xác nhận hết trang' : 'Chưa xác nhận hết trang'} · ${esc(bulkPreview.preview?.reviewLineCount || 0)} dòng cần rà soát · Preview ${esc(bulkPreview.sheetPreview?.counts?.append || 0)} dòng · ${esc(bulkPreview.sheetPreview?.counts?.duplicates || 0)} trùng · ${bulkSync ? 'đã chạy đồng bộ app' : 'chưa ghi Sheet'}</small>${bulkSyncMarkup}${bulkRows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>ID Order</th><th>Line item</th><th>Sản phẩm</th><th>SL</th><th>Kết quả</th><th>SKU</th><th>Tracking</th></tr></thead><tbody>${bulkRows}</tbody></table></div>` : '<small>Chưa có dòng đủ dữ liệu để preview.</small>'}${(bulkPreview.sheetPreview?.rows?.length || 0) > 100 ? `<small>Đang hiển thị 100/${bulkPreview.sheetPreview.rows.length} dòng.</small>` : ''}</div>` : '';
     const bulkProgressMarkup = allOrdersTestStatus ? `<div class="ops-inline-note" id="ops-local-all-orders-status" role="status" aria-live="polite">${esc(allOrdersTestStatus)}</div>` : '<div id="ops-local-all-orders-status" role="status" aria-live="polite" hidden></div>';
-    const localReadTestPanel = localReadTestProfile ? `<div class="ops-local-rpa-test"><div><strong>Đọc đơn tự động từ Seller Center</strong><p>Profile ${esc(localReadTestProfile.name || localReadTestProfile.id)} · ${esc(localReadTestShop?.name || 'Shop')} · ${esc(localReadTestProfile.region)}. Xem trước không lưu đơn. ${localReadTest.googleOrderWritesEnabled?"Đồng bộ sẽ đối chiếu Sheet sau khi quét hết trang.":"Cập nhật chỉ lưu đơn vào ShopFlow."}</p>${bulkProgressMarkup}<div class="ops-rpa-actions"><button class="btn btn-primary" data-ops-action="run-local-rpa-test" data-profile-id="${esc(localReadTestProfile.id)}">Đọc thử trang Orders</button><button class="btn" data-ops-action="run-local-all-orders" data-profile-id="${esc(localReadTestProfile.id)}">Quét hết · chỉ preview</button><button class="btn" data-ops-action="run-local-orders-sync" data-profile-id="${esc(localReadTestProfile.id)}">${localReadTest.googleOrderWritesEnabled?"Đồng bộ đơn → Sheet":"Cập nhật ShopFlow"}</button></div><small class="ops-action-note">Điều kiện đồng bộ: ${esc(orderSyncGateNote || 'đã qua gate cấu hình')}.</small></div><div class="ops-order-detail-test"><strong>Đọc chi tiết một đơn · chỉ đọc</strong><p>Giữ tab ở danh sách Orders, nhập ID đơn. Nếu không tìm thấy duy nhất hoặc phân trang không rõ, thao tác dừng.</p><div class="ops-order-detail-controls"><input id="ops-local-order-detail-id" inputmode="numeric" autocomplete="off" placeholder="ID Order cần đọc"><button class="btn" data-ops-action="run-local-order-detail-test" data-profile-id="${esc(localReadTestProfile.id)}">Mở đơn & preview</button></div>${detailPreview ? `<small>${esc(detailPreview.lineItemCount)} line item · ${detailPreview.truncated ? 'đã giới hạn preview' : 'đã đọc hết phần đang hiển thị'} · chỉ đọc</small><div class="table-wrap"><table class="data-table"><thead><tr><th>Line item</th><th>Sản phẩm</th><th>Biến thể</th><th>SKU</th><th>Số lượng</th></tr></thead><tbody>${detailRows}</tbody></table></div>` : ''}${detailSheetPreview ? `<small>Preview theo header Sheet đã cấu hình · không ghi Sheet</small><div class="table-wrap"><table class="data-table"><thead><tr><th>ID Order</th><th>Line item</th><th>Trạng thái preview</th><th>SKU</th><th>Tracking</th></tr></thead><tbody>${detailSheetRows}</tbody></table></div>` : ''}</div>${bulkPreviewMarkup}</div>` : `<div class="ops-rpa-locked"><div><strong>Đọc đơn tự động từ Seller Center</strong><span class="ops-lock-pill">Đang khóa</span></div><p>${esc(orderSyncGateNote || 'Chưa gắn Profile/Shop cho luồng RPA đọc đơn.')}</p><small>“Kiểm tra đơn” phía trên chỉ tạo việc chờ nhân viên. Khi RPA được cấu hình riêng, nút đọc/đồng bộ sẽ xuất hiện tại đây.</small></div>`;
+    const localReadTestPanel = localReadTestProfile ? `<div class="ops-local-rpa-test"><div><strong>Đọc đơn tự động từ Seller Center</strong><p>Profile ${esc(localReadTestProfile.name || localReadTestProfile.id)} · ${esc(localReadTestShop?.name || 'Shop')} · ${esc(localReadTestProfile.region)}. Xem trước không lưu đơn. ${localReadTest.googleOrderWritesEnabled?"Đồng bộ sẽ đối chiếu Sheet sau khi quét hết trang.":"Cập nhật chỉ lưu đơn vào ShopFlow."}</p>${bulkProgressMarkup}<div class="ops-rpa-actions"><button class="btn btn-primary" data-ops-action="run-local-rpa-test" data-profile-id="${esc(localReadTestProfile.id)}">Đọc thử trang Orders</button><button class="btn" data-ops-action="run-local-all-orders" data-profile-id="${esc(localReadTestProfile.id)}">Quét hết · chỉ preview</button><button class="btn" data-ops-action="run-local-orders-sync" data-profile-id="${esc(localReadTestProfile.id)}">${localReadTest.googleOrderWritesEnabled?"Đồng bộ đơn → Sheet":"Cập nhật ShopFlow"}</button></div><small class="ops-action-note">Điều kiện đồng bộ: ${esc(orderSyncGateNote || 'đã qua gate cấu hình')}.</small></div><div class="ops-order-detail-test"><strong>Đọc chi tiết một đơn · chỉ đọc</strong><p>Giữ tab ở danh sách Orders, nhập ID đơn. Nếu không tìm thấy duy nhất hoặc phân trang không rõ, thao tác dừng.</p><div class="ops-order-detail-controls"><input id="ops-local-order-detail-id" inputmode="numeric" autocomplete="off" placeholder="ID Order cần đọc"><button class="btn" data-ops-action="run-local-order-detail-test" data-profile-id="${esc(localReadTestProfile.id)}">Mở đơn & preview</button></div>${detailPreview ? `<small>${esc(detailPreview.lineItemCount)} line item · ${detailPreview.truncated ? 'đã giới hạn preview' : 'đã đọc hết phần đang hiển thị'} · chỉ đọc</small><div class="table-wrap"><table class="data-table"><thead><tr><th>Line item</th><th>Sản phẩm</th><th>Biến thể</th><th>SKU</th><th>Số lượng</th></tr></thead><tbody>${detailRows}</tbody></table></div>` : ''}${detailSheetPreview ? `<small>Preview theo header Sheet đã cấu hình · không ghi Sheet</small><div class="table-wrap"><table class="data-table"><thead><tr><th>ID Order</th><th>Line item</th><th>Trạng thái preview</th><th>SKU</th><th>Tracking</th></tr></thead><tbody>${detailSheetRows}</tbody></table></div>` : ''}</div>${bulkPreviewMarkup}</div>` : `<div class="ops-rpa-locked"><div><strong>Đọc đơn tự động từ Seller Center</strong><span class="ops-lock-pill">RPA luôn bật</span></div><p>${esc(orderSyncGateNote || 'Chọn profile đã liên kết shop tại Cài đặt → RPA.')}</p><small>“Kiểm tra đơn” phía trên chỉ tạo việc chờ nhân viên. Khi RPA được cấu hình riêng, nút đọc/đồng bộ sẽ xuất hiện tại đây.</small></div>`;
     const cards = jobs.slice(0,40).map(job => {
       const {progress,percent}=jobProgress(job);
       const shopName=data.shops.find(shop=>shop.id===job.shopId)?.name||'Shop đã liên kết';
       const shopVerified=job.shopVerification==='confirmed';
       const jobItems=(job.records||[]).slice(-5).map(item=>`<li><span>${esc(item.outcome==='success'?'Xác minh thành công':item.outcome==='skipped'?'Bỏ qua mục đã xử lý':'Ghi nhận lỗi')}</span><time>${esc(new Date(item.at).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}))}</time></li>`).join('');
-      const syncTarget=job.type==='order_check'&&job.profileId===localReadTest?.profileId&&job.shopId===localReadTest?.shopId;
+      const syncTarget=job.type==='order_check'&&localReadTest?.enabled&&mappedProfiles.some(profile=>profile.id===job.profileId&&profile.shopId===job.shopId);
       const syncAction=syncTarget&&job.status==='waiting_staff'?(localReadTest?.autoOrderSyncReady===true?`<div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="sync-order-job" data-id="${esc(job.id)}" data-profile-id="${esc(job.profileId)}" data-shop-id="${esc(job.shopId)}">Đọc đơn → ghi Sheet → dừng job</button></div><small class="ops-action-note">Job chỉ hoàn tất sau khi quét hết trang, ghi hoặc đối chiếu trùng trong Sheet, rồi dừng an toàn.</small>`:`<small class="ops-action-note">Tự đồng bộ chưa sẵn sàng: ${esc(orderSyncGateNote||'cần kiểm tra cấu hình Seller Center và Sheet')}.</small>`):'';
       const manualStep=job.status==='waiting_staff'?`<div class="ops-manual-step"><p>${job.profileOpenedByJob?'ShopFlow đã mở Profile AdsPower.':'Mở Profile trong AdsPower.'} <strong>Job chưa xong:</strong> đang chờ người thao tác tại shop <strong>${esc(shopName)}</strong>. ${syncTarget?'Có thể dùng luồng đọc đơn riêng bên dưới nếu các gate đều sẵn sàng.':'Thực hiện việc đã chọn trong Profile, rồi xác nhận bên dưới.'}</p>${syncAction}${shopVerified?'<p class="ops-inline-note">Shop đã được nhân viên xác nhận.</p>':`<label class="ops-verified"><input id="ops-shop-verified-${esc(job.id)}" type="checkbox"> Tôi đã kiểm tra đúng shop: ${esc(shopName)}</label><button class="btn btn-sm danger" data-ops-action="shop-mismatch" data-id="${esc(job.id)}">Shop không đúng · dừng job</button>`}<label class="ops-verified"><input id="ops-verified-${esc(job.id)}" type="checkbox"> Tôi đã hoàn tất bước đã chọn</label><div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="success">Xác nhận xong</button><button class="btn btn-sm" data-ops-action="record" data-id="${esc(job.id)}" data-outcome="error">Ghi nhận chưa xong</button>${job.skipProcessed?`<button class="btn btn-sm" data-ops-action="record-skip" data-id="${esc(job.id)}">Bỏ qua mục đã xử lý</button>`:''}<button class="btn btn-sm" data-ops-action="pause" data-id="${esc(job.id)}">Tạm dừng</button><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Dừng job</button></div><small class="ops-action-note">Job chỉ hiện “Hoàn tất” sau khi bạn xác nhận. “Dừng” không đồng nghĩa với hoàn tất.</small></div>`:job.status==='syncing'?`<div class="ops-manual-step"><p role="status" aria-live="polite">${esc(allOrdersTestStatus||'Đang đọc Seller Center và đồng bộ Sheet…')} Job sẽ dừng sau khi lượt hiện tại kết thúc.</p><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Yêu cầu dừng sau lượt này</button></div>`:job.status==='completed'?'<p class="ops-job-finished">✓ Hoàn tất: thao tác đã được xác nhận và job đã kết thúc.</p>':job.status==='stopped'?'<p class="ops-job-stopped">Job đã dừng; trạng thái này không xác nhận thao tác hoàn tất.</p>':'';
       const otherActions=job.status==='paused'?`<div class="ops-job-actions"><button class="btn btn-sm btn-primary" data-ops-action="pause" data-id="${esc(job.id)}">Tiếp tục</button><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Dừng profile này</button></div>`:job.status==='closing'?'<p class="ops-inline-note">Đang chờ AdsPower đóng profile; chưa xác nhận dừng hoàn tất.</p>':job.status==='close_error'?`<div class="ops-job-actions"><button class="btn btn-sm danger" data-ops-action="stop" data-id="${esc(job.id)}">Thử đóng profile lại</button></div>`:['error','needs_attention'].includes(job.status)?`<div class="ops-job-actions"><button class="btn btn-sm" data-ops-action="retry" data-id="${esc(job.id)}">Thử lại job</button></div>`:'';
@@ -294,7 +326,7 @@
       const previewStatus=local?.enabled?'Đã bật RPA đọc đơn · '+(dailyReadiness.profileName||local.profileId):preview.ready?'Gate đã cấu hình · cần kiểm tra browser/profile':'Chưa sẵn sàng · xem cấu hình ở Cài đặt';
       const googleStatus=!google.connected?'Chưa kết nối Google OAuth':!google.lastCheck?'Đã kết nối · cần kiểm tra Sheet và Drive':
         [google.lastCheck.sheets?.ok?'Đã đọc Sheet':'Cần kiểm tra Sheet',google.lastCheck.drive?.ok?'Đã thấy thư mục Drive':'Chưa truy cập được thư mục Drive'].join(' · ');
-      return `${dailyPanel}<section class="panel ops-panel"><div class="panel-head"><div><span class="eyebrow">CHẾ ĐỘ CÀI ĐẶT</span><h2 class="panel-title">Các kết nối còn cần cấu hình</h2><p class="panel-caption">Luồng hằng ngày bị khóa cho đến khi các điều kiện ở trên đều sẵn sàng. App chưa mở rộng quyền Seller Center.</p></div><span class="ops-mode-tag manual">${local?.enabled?"RPA ĐỌC ĐƠN ĐÃ BẬT":"RPA ĐỌC ĐƠN ĐANG TẮT"}</span></div><div class="ops-settings-grid"><article class="ops-settings-card"><strong>AdsPower</strong><span>${profileCount} profile đã lưu · ${mappedCount} mapping Shop</span><a class="btn" href="#ops">Mở Profile & hàng đợi</a></article><article class="ops-settings-card"><strong>Seller Center · chỉ đọc</strong><span>${esc(previewStatus)}</span>${local?.enabled?`<button class="btn" data-ops-action="run-local-rpa-test" data-profile-id="${esc(local.profileId)}">Đọc thử trang Orders</button>`:""}</article><article class="ops-settings-card"><strong>Google Sheets / Drive</strong><span>${esc(googleStatus)}</span><a class="btn" href="#settings">Mở Cài đặt kết nối</a></article></div></section>`;
+      return `${dailyPanel}<section class="panel ops-panel"><div class="panel-head"><div><span class="eyebrow">CHẾ ĐỘ CÀI ĐẶT</span><h2 class="panel-title">Các kết nối còn cần cấu hình</h2><p class="panel-caption">RPA luôn bật. Kết nối Google và chọn profile/shop để chạy lượt.</p></div><span class="ops-mode-tag manual">${local?.enabled?"RPA ĐỌC ĐƠN ĐÃ BẬT":"RPA LUÔN BẬT"}</span></div><div class="ops-settings-grid"><article class="ops-settings-card"><strong>AdsPower</strong><span>${profileCount} profile đã lưu · ${mappedCount} mapping Shop</span><a class="btn" href="#ops">Mở Profile & hàng đợi</a></article><article class="ops-settings-card"><strong>Seller Center · chỉ đọc</strong><span>${esc(previewStatus)}</span>${local?.enabled?`<button class="btn" data-ops-action="run-local-rpa-test" data-profile-id="${esc(local.profileId)}">Đọc thử trang Orders</button>`:""}</article><article class="ops-settings-card"><strong>Google Sheets / Drive</strong><span>${esc(googleStatus)}</span><a class="btn" href="#settings">Mở Cài đặt kết nối</a></article></div></section>`;
     }
     const shops = (data.shops || []).filter(shop => shop.state !== 'removed');
     if (!shops.some(shop => shop.id === automationShopId)) automationShopId = '';
@@ -350,7 +382,7 @@
     if (profilesSnapshot && profilesSnapshot._mode !== data.adsPower.mode) { profilesSnapshot=null; selectedProfileIds.clear(); }
     const mode=data.adsPower.mode||'manual';
     const local=data.integrations?.sellerCenterLocalReadTest;
-    const target=local?.enabled && currentProfiles(data).find(item=>item.id===local.profileId && item.shopId===local.shopId);
+    const target=local?.enabled && currentProfiles(data).find(item=>selectedProfileIds.has(item.id)&&item.platform==='TikTok Shop'&&data.shops.some(shop=>shop.id===item.shopId&&shop.state!=='removed'&&String(shop.market).toUpperCase()===String(item.region).toUpperCase())) || local?.enabled && currentProfiles(data).find(item=>item.id===local.profileId && item.shopId===local.shopId);
     return `<div class="ops-workspace"><div class="ops-hero"><div><p class="eyebrow">PROFILE ADSPOWER</p><h2>Chọn Profile, giao việc, theo dõi kết quả</h2><p>${mode==='manual'?'Chế độ thủ công chỉ tạo job chờ người; bạn tự mở Profile.':'Chế độ AdsPower API có thể mở cửa sổ Profile.'} Chọn loại việc để giao; app chỉ tự đọc/đồng bộ đơn khi luồng RPA riêng sẵn sàng.</p></div><div class="ops-locked"><span>RPA SELLER CENTER</span>${target?`<strong>Đã bật đọc đơn · ${esc(target.name||target.id)}</strong><small>${local.googleOrderWritesEnabled?"Kiểm tra điều kiện ghi Sheet trước khi đồng bộ.":"Ghi Sheet đang khóa."}</small><button class="btn" data-ops-action="run-local-rpa-test" data-profile-id="${esc(target.id)}">Đọc thử trang Orders</button>`:"<strong>Chưa sẵn sàng</strong><small>Kiểm tra cấu hình đọc đơn và liên kết shop.</small>"}</div></div><div class="ops-flow-guide"><div><b>1</b><span><strong>Chọn Profile</strong><small>Tick Profile và kiểm tra đúng Shop.</small></span></div><div><b>2</b><span><strong>Chọn việc</strong><small>${mode==='manual'?'Tạo job chờ người; tự mở Profile.':'Mở Profile; job chờ người.'}</small></span></div><div><b>3</b><span><strong>Xác nhận kết thúc</strong><small>Chờ nhân viên chưa xong; Hoàn tất mới là xong.</small></span></div></div>${renderProfiles(data)}${renderJobs(data)}${renderImport(data)}
       <section class="ops-footnote"><strong>Trạng thái kết nối:</strong> ${mode==='manual'?'Chế độ thủ công · AdsPower Local API không được gọi.':'AdsPower Local API được chọn để liệt kê/mở/đóng profile.'} <span>Đọc thử trang Orders không ghi dữ liệu vào Sheet.</span></section></div>`;
   }
@@ -392,6 +424,7 @@
           const result=await api('/api/automation/daily/run');const run=result.run||{};
           if(live)live.textContent=run.stage||'Đã nhận kết quả.';
           refreshApp();
+          showDailyReport(run);
           if(run.status==='completed')notify(`Xong: ${run.newOrderCount||0} đơn mới · Sheet ${run.sheetWritten||0} dòng · Drive ${run.labelsUploaded||0} Label.`,'success');
           else if(run.status==='partial')notify(`Đã dừng · Sheet ${run.sheetWritten||0} dòng · Drive ${run.labelsUploaded||0} nhãn · ${run.labelsPending||0} đang chờ nhãn.`,'warning');
           else notify(run.notifications?.[0]?.message||run.errorCode||'Lượt dừng, cần đối chiếu.','warning');
@@ -433,7 +466,7 @@
       if(action==='link-profile'){
         const result=await api('/api/profiles/link',{id:document.querySelector('#ops-profile-id').value,name:document.querySelector('#ops-profile-name').value,shopId:document.querySelector('#ops-profile-shop').value,platform:document.querySelector('#ops-profile-platform').value,region:document.querySelector('#ops-profile-region').value});
         refreshMessage='Đã lưu liên kết Profile → Shop → Marketplace/Region.';profileEditorId=result.profile.id;profileEditorOpen=true;if(profilesSnapshot){const i=profilesSnapshot.findIndex(item=>item.id===result.profile.id);if(i<0)profilesSnapshot.push({...result.profile,available:true,status:result.profile.manualStatus});else profilesSnapshot[i]={...profilesSnapshot[i],...result.profile};}
-        refreshApp();notify('Đã lưu mapping profile.');return;
+        profilesSnapshot=null;refreshApp();notify('Đã lưu liên kết. Profile này sẽ xuất hiện trong Cài đặt → RPA.');return;
       }
       if(action==='login-status'){await api('/api/profiles/login-status',{id:button.dataset.id,status:button.dataset.status});profilesSnapshot=null;refreshApp();return;}
       if(action==='start-jobs'){
@@ -446,7 +479,7 @@
         const currentJob=(window.__shopflowData?.adsPower?.jobs||[]).find(item=>item.id===jobId);
         const configured=window.__shopflowData?.integrations?.sellerCenterLocalReadTest;
         if(!currentJob||currentJob.status!=='waiting_staff'||currentJob.type!=='order_check'||currentJob.profileId!==profileId||currentJob.shopId!==shopId)return notify('Job không còn chờ hoặc mapping Profile/Shop đã đổi. Tải lại trạng thái rồi kiểm tra.','warning');
-        if(!configured?.enabled||!configured?.autoOrderSyncReady||configured.profileId!==profileId||configured.shopId!==shopId)return notify('RPA đọc Seller Center và Google Sheet chưa sẵn sàng; gate vẫn khóa.','warning');
+        if(!configured?.enabled||!configured?.autoOrderSyncReady)return notify('RPA đọc Seller Center và Google Sheet chưa sẵn sàng.','warning');
         button.disabled=true;button.textContent='Đang đọc đơn và ghi Sheet…';
         const card=button.closest('.ops-job-card');
         const progressNode=document.createElement('p');progressNode.className='ops-inline-note';progressNode.setAttribute('role','status');progressNode.setAttribute('aria-live','polite');progressNode.textContent='Đang xếp hàng đọc Seller Center…';
@@ -474,6 +507,10 @@
             : `CHƯA DỪNG JOB · ${result.sheetSync?.message||result.jobMessage||result.job?.closeError||'chưa xác nhận đọc hết và ghi Sheet'} `;
           progressNode.textContent=allOrdersTestStatus;
           refreshApp();
+          if(result.jobCompleted)showReport('Job đồng bộ đơn đã hoàn thành',[
+            ['Profile / Shop',`${currentJob.profileName||profileId} / ${window.__shopflowData?.shops?.find(item=>item.id===shopId)?.name||shopId}`],
+            ['Đơn đã quét',readCount],['Đơn mới',result.appSync?.added||0],['Google Sheet',`${writeCount} dòng đã ghi`],['Dòng trùng',duplicateCount],['Trạng thái','Hoàn thành và đã dừng']
+          ],Number(result.appSync?.added||0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.');
           notify(result.jobCompleted
             ? `Xong ${readCount} đơn: Sheet ghi ${writeCount}, ${duplicateCount} dòng trùng đã đối chiếu; job đã dừng.`
             : `Chưa báo hoàn tất job. ${result.sheetSync?.message||result.jobMessage||result.job?.closeError||'Kiểm tra trạng thái Sheet và job.'}`,
@@ -485,9 +522,7 @@
       }
       const data = window.__shopflowData || {};
       const config = data.integrations?.sellerCenterLocalReadTest;
-      const profile = config?.enabled && config.profileId === button.dataset.profileId
-        ? currentProfiles(data).find(item => item.id === config.profileId && item.shopId === config.shopId)
-        : null;
+      const profile = config?.enabled ? currentProfiles(data).find(item => item.id === button.dataset.profileId && item.platform==='TikTok Shop' && data.shops?.some(shop=>shop.id===item.shopId&&shop.state!=='removed'&&String(shop.market).toUpperCase()===String(item.region).toUpperCase())) : null;
       if(action==='run-local-rpa-test'){
         if(!profile)return notify('Bài test chỉ bật cho đúng Profile và Shop đã cấu hình.','warning');
         if(typeof window.shopflowOpenLocalRpaTest!=='function')return notify('Giao diện bài test RPA chưa sẵn sàng; tải lại ShopFlow rồi thử lại.','warning');
@@ -640,7 +675,11 @@
   });
   document.addEventListener('change', event => {
     const target=event.target;
-    if(target.matches('.ops-profile-check')){if(target.checked)selectedProfileIds.add(target.value);else selectedProfileIds.delete(target.value);refreshApp();}
+    if(target.matches('.ops-profile-check')){if(target.checked){selectedProfileIds.add(target.value);profileEditorId=target.value;profileEditorOpen=true;}else selectedProfileIds.delete(target.value);refreshApp();}
+    if(target.id==='ops-profile-shop'){
+      const shop=window.__shopflowData?.shops?.find(item=>item.id===target.value);
+      if(shop){document.querySelector('#ops-profile-region').value=String(shop.market||'').trim().toUpperCase();document.querySelector('#ops-profile-platform').value='TikTok Shop';}
+    }
       if(target.id==='ops-job-type'){selectedTaskType=target.value;const explainer=document.querySelector('#ops-task-explainer span');if(explainer)explainer.textContent=taskDescriptions[target.value]||'Tạo job chờ nhân viên.';}
     if(target.id==='automation-shop'){automationShopId=target.value;automationProfileId='';hostnameInspection=null;orderDryRunResult=null;refreshApp();}
     if(target.id==='automation-profile'){automationProfileId=target.value;hostnameInspection=null;orderDryRunResult=null;refreshApp();}
@@ -661,6 +700,6 @@
     }
     if(event.target.matches('[data-import-field]'))mappedPreview=null;
   });
-  document.addEventListener('toggle', event => { if(event.target.id==='ops-link-details')profileEditorOpen=event.target.open; }, true);
-  window.ShopFlowOps={render,renderAutomationCenter,setData(data){window.__shopflowData=data;}};
+  document.addEventListener('toggle', event => { if(event.target.id==='ops-link-details'&&event.target.isConnected)profileEditorOpen=event.target.open; }, true);
+  window.ShopFlowOps={render,renderAutomationCenter,showDailyReport,observeDailyRun,setData(data){window.__shopflowData=data;}};
 })();

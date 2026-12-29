@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,18 +73,41 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
       SELLER_CENTER_TIKTOK_APPROVED_SCOPES: '',
       SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON: '[]',
       SELLER_CENTER_ALLOWED_HOSTS: 'seller-us.tiktok.com',
-      SELLER_CENTER_LOCAL_READ_TEST_ENABLED: 'false', SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID: 'fake-profile', SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID: 'test-shop', SELLER_CENTER_LOCAL_READ_TEST_HOST: 'seller-us.tiktok.com',
+      SELLER_CENTER_LOCAL_READ_TEST_ENABLED: 'false', SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID: '', SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID: '', SELLER_CENTER_LOCAL_READ_TEST_HOST: 'seller-us.tiktok.com',
       GOOGLE_ORDER_WRITES_ENABLED: 'false',
       GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', APP_ENCRYPTION_KEY: '', GOOGLE_ORDERS_SPREADSHEET_ID: '', GOOGLE_IDEAS_SPREADSHEET_ID: '', GOOGLE_DRIVE_FOLDER_ID: ''
     }, stdio: ['ignore', 'pipe', 'pipe'] });
     await waitForServer(base, child);
     const initial = await (await fetch(`${base}/api/state`)).json();
+    assert.equal(initial.integrations.sellerCenterLocalReadTest.enabled,true);
+    assert.equal(initial.integrations.sellerCenterLocalReadTest.profileId,'');
     const shop = initial.shops.find(item => item.state !== 'removed');
+    const addedShop=await post(base,'/api/shops',{name:'Second test shop',market:' us ',currency:'usd'});
+    assert.equal(addedShop.status,201);
+    assert.equal(addedShop.body.shop.market,'US');
+    const duplicateShop=await post(base,'/api/shops',{name:' second test shop ',market:'US'});
+    assert.equal(duplicateShop.status,409);
+    const secondLink=await post(base,'/api/profiles/link',{id:'second-profile',name:'Second test profile',shopId:addedShop.body.shop.id,platform:'TikTok Shop',region:'us'});
+    assert.equal(secondLink.status,200);
+    const reloaded=await (await fetch(`${base}/api/state`)).json();
+    assert.equal(reloaded.shops.find(item=>item.id===addedShop.body.shop.id)?.name,'Second test shop');
+    assert.equal(reloaded.adsPower.profiles.find(item=>item.id==='second-profile')?.shopId,addedShop.body.shop.id);
+    const secondRpa=await post(base,'/api/seller-center/local-read-test',{profileId:'second-profile',shopId:addedShop.body.shop.id,confirmShopMapping:true,confirmReadOnlyTest:true});
+    assert.equal(secondRpa.status,409);
+    assert.equal(secondRpa.body.error.code,'ADSPOWER_PROFILE_NOT_OPEN');
     const baselineOrderCount = initial.orders.length;
     const config = await post(base, '/api/adspower/config', { mode: 'adspower_api', apiBase: `http://127.0.0.1:${adspowerPort}` });
     assert.equal(config.status, 200);
     const linked = await post(base, '/api/profiles/link', { id: 'fake-profile', name: 'Fake profile', shopId: shop.id, platform: 'TikTok Shop', region: shop.market });
     assert.equal(linked.status, 200);
+    const normalized = await post(base, '/api/profiles/link', { id: 'fake-profile', name: 'Fake profile', shopId: shop.id, platform: 'TikTok Shop', region: ' us ' });
+    assert.equal(normalized.status,200);
+    assert.equal(normalized.body.profile.region,'US');
+    const mismatch = await post(base, '/api/profiles/link', { id: 'fake-profile', shopId: shop.id, platform: 'TikTok Shop', region: 'UK' });
+    assert.equal(mismatch.status,422);
+    const saved=JSON.parse(await readFile(path.join(tempRoot,'data','state.json'),'utf8'));
+    assert.equal(saved.adsPower.profiles.find(item=>item.id==='fake-profile').shopId,shop.id);
+    assert.equal(saved.adsPower.profiles.find(item=>item.id==='fake-profile').region,'US');
 
     const fakeModule = `
       const shopName = ${JSON.stringify(shop.name)};

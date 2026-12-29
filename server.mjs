@@ -98,7 +98,7 @@ const localReadTestConfig={
   shopId:String(process.env.SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID||'').trim(),
   host:String(process.env.SELLER_CENTER_LOCAL_READ_TEST_HOST||'').trim().toLowerCase()
 };
-const localReadTestReady=localReadTestConfig.enabled&&Boolean(localReadTestConfig.profileId&&localReadTestConfig.shopId)&&validSellerCenterHost(localReadTestConfig.host);
+const localReadTestReady=localReadTestConfig.enabled&&validSellerCenterHost(localReadTestConfig.host);
 const automationPreviews=new Map();
 const automationConfirmationLocks=new Set();
 const SELLER_CENTER_ORDER_PREVIEW_SCOPE='orders_read_preview_safe_info_dismissal';
@@ -417,11 +417,14 @@ async function bodyJson(req,max=2_000_000) { const chunks=[];let size=0;for awai
 function configuredLabelFolder(){
   return String(state?.settings?.driveFolderUrl||'').match(/\/folders\/([A-Za-z0-9_-]+)/)?.[1]||googleAdapter.config().driveFolderId;
 }
+function validRpaMapping(profile,shop){
+  return Boolean(profile&&shop&&profile.shopId===shop.id&&profile.platform==='TikTok Shop'&&String(profile.region||'').trim().toUpperCase()===String(shop.market||'').trim().toUpperCase());
+}
 function dailyOpsReadiness(){
   const reasons=[];const profileId=localReadTestConfig.profileId,shopId=localReadTestConfig.shopId;
   const profile=state?.adsPower?.profiles?.find(item=>item.id===profileId),shop=state?.shops?.find(item=>item.id===shopId&&item.state!=='removed');
   if(DEMO_MODE)reasons.push('App đang ở chế độ demo.');
-  if(!localReadTestReady)reasons.push('Gate đọc đơn cục bộ chưa được cấu hình cho Profile, Shop và hostname.');
+  if(!localReadTestReady)reasons.push('Tên miền Seller Center chưa hợp lệ.');
   if(!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').toUpperCase()!==String(shop.market||'').toUpperCase())reasons.push('Mapping Profile → Shop → thị trường chưa khớp.');
   if(state?.adsPower?.mode!=='adspower_api')reasons.push('AdsPower Local API chưa bật trong ShopFlow.');
   if(profile?.manualStatus==='needs_login')reasons.push('Profile đang được đánh dấu cần đăng nhập.');
@@ -439,7 +442,7 @@ function dailyOpsReadiness(){
     reasons.push('Kiểm tra lại đúng bảng và tab đơn hàng đã chọn.');
   return {ready:reasons.length===0,reasons,profileId,shopId,profileName:profile?.name||profileId,shopName:shop?.name||shopId,market:shop?.market||'',labelBehavior:'Tự tải PDF đã in trên TikTok và đối chiếu mã USPS trước khi lưu Drive.'};
 }
-function integrations() { const google=googleAdapter.status();const connector=puppeteerConnector.status();const sellerUi=sellerCenterUiAdapter.status();const preview=sellerCenterPreviewReadiness();const attached=browserSessions.activeProfileIds().length>0;return {mode:DEMO_MODE?'demo':'setup',tiktok:tiktokAdapter.status(),google,etsy:etsyAdapter.status(),adspower:adspowerAdapter.status(),platformUi:platformUiAdapter.status(),sellerCenterUi:sellerUi,sellerCenterCapabilities:sellerCenterCapabilityMap({approvedScopes:preview.approvedScopes,gateReady:preview.ready}),sellerCenterPreview:{...preview,readOnly:true,ordersSyncEnabled:false,connectedProfileCount:browserSessions.activeProfileIds().length,queue:sellerCenterPreviewQueue.status()},sellerCenterLocalReadTest:{enabled:localReadTestReady,readOnly:true,profileId:localReadTestConfig.profileId,shopId:localReadTestConfig.shopId,host:localReadTestConfig.host,googleOrderWritesEnabled:GOOGLE_ORDER_WRITES_ENABLED,googleConnected:google.connected,autoOrderSyncReady:localReadTestReady&&GOOGLE_ORDER_WRITES_ENABLED&&google.connected},dailyOps:{readiness:dailyOpsReadiness()},browserSession:{mode:'server-integrated',serverIntegrated:true,connected:attached,enabled:preview.ready,activeProfileCount:browserSessions.activeProfileIds().length,connector:connector.runtime,runtimeAvailable:connector.runtimeAvailable,connectorReady:connector.ready,allowedSellerCenterHosts:connector.allowedSellerCenterHosts,message:attached?'CDP session hiện đang được gắn; trạng thái này chỉ đúng trong lúc session còn mở.':connector.message},browserControl:{demo:DEMO_MODE?demoBrowserControlAdapter.status():{enabled:false,mode:'disabled',message:'Simulator bị tắt trong chế độ cài đặt.'},live:liveBrowserControlAdapter.status()},copywriter:copywriterAdapter.status(),sheets:{connected:google.connected&&Boolean(google.lastCheck?.sheets?.ok),mode:google.mode,lastCheck:google.lastCheck?.sheets||null},drive:{connected:google.connected&&Boolean(google.lastCheck?.drive?.ok),mode:google.mode,lastCheck:google.lastCheck?.drive||null}}; }
+function integrations() { const google=googleAdapter.status();const connector=puppeteerConnector.status();const sellerUi=sellerCenterUiAdapter.status();const preview=sellerCenterPreviewReadiness();const attached=browserSessions.activeProfileIds().length>0;return {mode:DEMO_MODE?'demo':'setup',tiktok:tiktokAdapter.status(),google,etsy:etsyAdapter.status(),adspower:adspowerAdapter.status(),platformUi:platformUiAdapter.status(),sellerCenterUi:sellerUi,sellerCenterCapabilities:sellerCenterCapabilityMap({approvedScopes:preview.approvedScopes,gateReady:preview.ready}),sellerCenterPreview:{...preview,readOnly:true,ordersSyncEnabled:false,connectedProfileCount:browserSessions.activeProfileIds().length,queue:sellerCenterPreviewQueue.status()},sellerCenterLocalReadTest:{enabled:localReadTestConfig.enabled,configured:localReadTestReady,readOnly:true,profileId:localReadTestConfig.profileId,shopId:localReadTestConfig.shopId,host:localReadTestConfig.host,googleOrderWritesEnabled:GOOGLE_ORDER_WRITES_ENABLED,googleConnected:google.connected,autoOrderSyncReady:localReadTestReady&&GOOGLE_ORDER_WRITES_ENABLED&&google.connected},dailyOps:{readiness:dailyOpsReadiness()},browserSession:{mode:'server-integrated',serverIntegrated:true,connected:attached,enabled:preview.ready,activeProfileCount:browserSessions.activeProfileIds().length,connector:connector.runtime,runtimeAvailable:connector.runtimeAvailable,connectorReady:connector.ready,allowedSellerCenterHosts:connector.allowedSellerCenterHosts,message:attached?'CDP session hiện đang được gắn; trạng thái này chỉ đúng trong lúc session còn mở.':connector.message},browserControl:{demo:DEMO_MODE?demoBrowserControlAdapter.status():{enabled:false,mode:'disabled',message:'Simulator bị tắt trong chế độ cài đặt.'},live:liveBrowserControlAdapter.status()},copywriter:copywriterAdapter.status(),sheets:{connected:google.connected&&Boolean(google.lastCheck?.sheets?.ok),mode:google.mode,lastCheck:google.lastCheck?.sheets||null},drive:{connected:google.connected&&Boolean(google.lastCheck?.drive?.ok),mode:google.mode,lastCheck:google.lastCheck?.drive||null}}; }
 function spreadsheetIdFromUrl(value,fallback){const match=String(value||'').match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);return match?.[1]||fallback;}
 function completeHeaderMapping(headers,mapping={}){const result={...mapping};for(const header of headers||[])if(result[header]===undefined&&DEFAULT_ORDER_MAPPING[header])result[header]=DEFAULT_ORDER_MAPPING[header];return result;}
 function liveManualLabelData(labelId){const value=manualLabelData.get(labelId);if(value&&value.expiresAt>Date.now())return value;if(value)manualLabelData.delete(labelId);return null;}
@@ -919,7 +922,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     if(!localReadTestReady)return send(res,423,{code:'SELLER_CENTER_LOCAL_TEST_DISABLED',error:'Bài test RPA chỉ đọc chưa được bật cho đúng Profile, Shop và hostname trên máy này.'});
     const body=await bodyJson(req),profileId=String(body.profileId||'').trim(),shopId=String(body.shopId||'').trim();
     const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===shopId&&item.state!=='removed');
-    if(profileId!==localReadTestConfig.profileId||shopId!==localReadTestConfig.shopId||!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
+    if(!validRpaMapping(profile,shop))return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
     if(body.confirmShopMapping!==true||body.confirmReadOnlyTest!==true)return send(res,422,{code:'LOCAL_READ_TEST_CONFIRMATION_REQUIRED',error:'Cần xác nhận đúng Shop/Profile và phạm vi test chỉ đọc trước khi kết nối.'});
     if(state.adsPower.mode!=='adspower_api'||profile.manualStatus==='needs_login')return send(res,409,{code:'ADSPOWER_PROFILE_NOT_READY',error:'Bật AdsPower Local API và đăng nhập đúng Profile trước khi thử.'});
     const jobId=id('local-read-test');
@@ -943,7 +946,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     if(!localReadTestReady)return send(res,423,{code:'SELLER_CENTER_LOCAL_TEST_DISABLED',error:'Bài test chi tiết đơn chỉ đọc chưa được bật cho đúng Profile, Shop và hostname.'});
     const body=await bodyJson(req),profileId=String(body.profileId||'').trim(),shopId=String(body.shopId||'').trim(),orderId=String(body.orderId||'').trim();
     const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===shopId&&item.state!=='removed');
-    if(profileId!==localReadTestConfig.profileId||shopId!==localReadTestConfig.shopId||!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
+    if(!validRpaMapping(profile,shop))return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
     if(!orderId||orderId.length>80)return send(res,422,{code:'SELLER_CENTER_ORDER_ID_REQUIRED',error:'Nhập ID đơn đang mở trong Seller Center.'});
     if(body.confirmShopMapping!==true||body.confirmReadOnlyTest!==true)return send(res,422,{code:'LOCAL_READ_TEST_CONFIRMATION_REQUIRED',error:'Xác nhận đúng Shop/Profile và phạm vi test chỉ đọc trước khi kết nối.'});
     if(state.adsPower.mode!=='adspower_api'||profile.manualStatus==='needs_login')return send(res,409,{code:'ADSPOWER_PROFILE_NOT_READY',error:'Bật AdsPower Local API và đăng nhập đúng Profile trước khi thử.'});
@@ -973,7 +976,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     const body=await bodyJson(req),profileId=String(body.profileId||'').trim(),shopId=String(body.shopId||'').trim(),status=String(body.status||'').trim();
     const maxOrders=Number(body.maxOrders||5000),maxPages=Number(body.maxPages||500);
     const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===shopId&&item.state!=='removed');
-    if(profileId!==localReadTestConfig.profileId||shopId!==localReadTestConfig.shopId||!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
+    if(!validRpaMapping(profile,shop))return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài test chỉ cho phép Profile và Shop đã map chính xác trong cấu hình phiên này.'});
     if(status.length>80||!Number.isInteger(maxOrders)||maxOrders<1||maxOrders>5000||!Number.isInteger(maxPages)||maxPages<1||maxPages>500)return send(res,422,{code:'SELLER_CENTER_BULK_PREVIEW_OPTIONS_INVALID',error:'Kiểm tra trạng thái, số đơn (1–5.000) và số trang (1–500).'});
     if(body.confirmShopMapping!==true||body.confirmReadOnlyTest!==true)return send(res,422,{code:'LOCAL_READ_TEST_CONFIRMATION_REQUIRED',error:'Xác nhận đúng Shop/Profile và phạm vi đọc toàn bộ đơn chỉ đọc trước khi kết nối.'});
     if(state.adsPower.mode!=='adspower_api'||profile.manualStatus==='needs_login')return send(res,409,{code:'ADSPOWER_PROFILE_NOT_READY',error:'Bật AdsPower Local API và đăng nhập đúng Profile trước khi thử.'});
@@ -1004,7 +1007,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     const body=await bodyJson(req),profileId=String(body.profileId||'').trim(),shopId=String(body.shopId||'').trim(),status=String(body.status||'').trim();
     const maxOrders=Number(body.maxOrders||5000),maxPages=Number(body.maxPages||500);
     const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===shopId&&item.state!=='removed');
-    if(profileId!==localReadTestConfig.profileId||shopId!==localReadTestConfig.shopId||!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').trim().toUpperCase()!==String(shop.market||'').trim().toUpperCase())return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài đồng bộ chỉ cho phép Profile và Shop đã map chính xác trong cấu hình.'});
+    if(!validRpaMapping(profile,shop))return send(res,422,{code:'PROFILE_SHOP_MAPPING_INVALID',error:'Bài đồng bộ chỉ cho phép Profile và Shop đã map chính xác trong cấu hình.'});
     if(status.length>80||!Number.isInteger(maxOrders)||maxOrders<1||maxOrders>5000||!Number.isInteger(maxPages)||maxPages<1||maxPages>500)return send(res,422,{code:'SELLER_CENTER_BULK_PREVIEW_OPTIONS_INVALID',error:'Kiểm tra trạng thái, số đơn (1–5.000) và số trang (1–500).'});
     if(body.confirmShopMapping!==true||body.confirmReadOnlyTest!==true)return send(res,422,{code:'LOCAL_READ_TEST_CONFIRMATION_REQUIRED',error:'Xác nhận đúng Shop/Profile trước khi đọc đơn.'});
     if(state.adsPower.mode!=='adspower_api'||profile.manualStatus==='needs_login')return send(res,409,{code:'ADSPOWER_PROFILE_NOT_READY',error:'Bật AdsPower Local API và đăng nhập đúng Profile trước khi chạy.'});
@@ -1279,7 +1282,8 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     catch(error){return send(res,503,{mode:'adspower_api',apiCalled:true,error:error.message,profiles:state.adsPower.profiles.map(profile=>({...profile,available:false}))});}
   }
   if(req.method==='POST'&&pathname==='/api/profiles/link'){
-    const body=await bodyJson(req);const profileId=String(body.id||'').trim(),shopId=String(body.shopId||'').trim(),platform=String(body.platform||'').trim(),region=String(body.region||'').trim();if(!profileId||!state.shops.some(shop=>shop.id===shopId&&shop.state!=='removed')||!SUPPORTED_PROFILE_PLATFORMS.has(platform)||!region)return send(res,422,{error:'Chọn profile, shop còn hoạt động, nền tảng và thị trường/region.'});
+    const body=await bodyJson(req);const profileId=String(body.id||'').trim(),shopId=String(body.shopId||'').trim(),platform=String(body.platform||'').trim(),region=String(body.region||'').trim().toUpperCase();if(!profileId||!state.shops.some(shop=>shop.id===shopId&&shop.state!=='removed')||!SUPPORTED_PROFILE_PLATFORMS.has(platform)||!region)return send(res,422,{error:'Chọn profile, shop còn hoạt động, nền tảng và thị trường/region.'});
+    const linkedShop=state.shops.find(shop=>shop.id===shopId&&shop.state!=='removed');if(platform==='TikTok Shop'&&region!==String(linkedShop.market||'').trim().toUpperCase())return send(res,422,{error:'Region phải khớp thị trường của Shop đã chọn.'});
     let profile=state.adsPower.profiles.find(item=>item.id===profileId);if(!profile){profile={id:profileId,available:true,manualStatus:'ready'};state.adsPower.profiles.push(profile);}profile.name=String(body.name||profile.name||profileId).slice(0,120);profile.shopId=shopId;profile.platform=platform;profile.region=region;profile.manualStatus=profile.manualStatus||'ready';audit('Liên kết profile AdsPower',`${profileId} → ${shopId} · ${platform}/${region}`);await persist();return send(res,200,{ok:true,profile});
   }
   if(req.method==='POST'&&pathname==='/api/profiles/login-status'){
@@ -1529,7 +1533,14 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     }
     product.updated='Vừa cập nhật';audit(productMatch[2]==='review'?'Duyệt sản phẩm':'Lưu listing demo',product.name);await persist();return send(res,200,{ok:true,product,notice:'Đã lưu trạng thái demo; chưa tạo listing trên TikTok.'});
   }
-  if(req.method==='POST'&&pathname==='/api/shops'){const b=await bodyJson(req);const name=String(b.name||'').trim();const market=String(b.market||'').trim().toUpperCase();if(!name||!market)return send(res,422,{error:'Cần nhập tên shop và thị trường.'});const shop={id:id('shop'),name,handle:'Chờ kết nối OAuth',market,currency:String(b.currency||''),state:'demo',stateLabel:'Demo · chưa kết nối',scopes:[],lastSync:'Chưa đồng bộ',issue:'Cần OAuth chính thức từ TikTok Shop Partner Center',color:'teal'};state.shops.push(shop);audit('Thêm shop',`${name} · ${market}`);await persist();return send(res,201,{ok:true,shop});}
+  if(req.method==='POST'&&pathname==='/api/shops'){
+    const b=await bodyJson(req),name=String(b.name||'').trim(),market=String(b.market||'').trim().toUpperCase();
+    if(!name||name.length>120||!market.match(/^[A-Z]{2}$/))return send(res,422,{error:'Nhập tên shop (tối đa 120 ký tự) và mã thị trường như US, UK, TH.'});
+    const existing=state.shops.find(shop=>shop.state!=='removed'&&String(shop.market).trim().toUpperCase()===market&&shop.name.normalize('NFKC').trim().toLowerCase()===name.normalize('NFKC').toLowerCase());
+    if(existing)return send(res,409,{error:'Shop này đã có trong danh sách. Chọn shop đó khi liên kết profile.',shopId:existing.id});
+    const shop={id:id('shop'),name,handle:'Liên kết qua AdsPower',market,currency:String(b.currency||'').trim().toUpperCase(),state:DEMO_MODE?'demo':'setup',stateLabel:'Chưa liên kết profile',scopes:[],lastSync:'Chưa đồng bộ',issue:'Chọn profile AdsPower của shop để chạy RPA.',color:'teal'};
+    state.shops.push(shop);audit('Thêm shop',name+' · '+market);await persist();return send(res,201,{ok:true,shop});
+  }
   if(req.method==='DELETE'&&pathname.startsWith('/api/shops/')){const sid=pathname.split('/').pop();const shop=state.shops.find(x=>x.id===sid);if(!shop)return send(res,404,{error:'Không tìm thấy shop.'});shop.state='removed';shop.stateLabel='Đã gỡ';audit('Gỡ shop',shop.name);await persist();return send(res,200,{ok:true});}
   if(req.method==='POST'&&pathname==='/api/integrations/tiktok/connect')return send(res,409,{code:'PLATFORM_API_DISABLED',error:'TikTok Shop platform adapter đang khóa; app không gọi Open API. Mở profile AdsPower và làm việc thủ công.'});
   if(req.method==='GET'&&pathname==='/api/integrations/google/status')return send(res,200,googleAdapter.status());
@@ -1565,6 +1576,7 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
 await initialize();
 await googleAdapter.initializeOrderWriteJournal();
 await googleAdapter.initialize();
+const profileReconcileTimer=setInterval(()=>{jobCoordinator.reconcileClosedProfiles().catch(()=>console.error('[jobs] profile close reconciliation failed; details omitted.'));},10_000);profileReconcileTimer.unref();
 const dailyOpsSchedulerTimer=setInterval(()=>{runDailyOpsSchedulerTick().catch(()=>console.error('[daily-ops] scheduled run failed; details omitted.'));},20_000);dailyOpsSchedulerTimer.unref();
 const server=http.createServer((req,res)=>{route(req,res).catch(async err=>{console.error('[request] request failed; detail omitted to protect imported data.');if(!res.headersSent)send(res,500,{error:'Có lỗi khi xử lý yêu cầu. Kiểm tra log server để biết mã yêu cầu; không ghi nội dung PII vào log.'});else res.destroy();});});
 server.listen(PORT,HOST,()=>console.log(`ShopFlow Ops listening at http://${HOST}:${PORT} (${DEMO_MODE?'DEMO':'SETUP · live actions gated'})`));

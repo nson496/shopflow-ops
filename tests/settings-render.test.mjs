@@ -6,6 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
+test('fresh saved profile mapping wins over AdsPower snapshot while availability is preserved', async () => {
+  const source=await readFile(path.join(projectRoot,'public','ops.js'),'utf8');
+  const start=source.indexOf('const currentProfiles =');
+  const end=source.indexOf('const statusBadge =',start);
+  const select=new Function('profilesSnapshot',source.slice(start,end)+';return currentProfiles;')([{id:'p',shopId:'old',platform:'',region:'',available:false}]);
+  const result=select({adsPower:{profiles:[{id:'p',shopId:'new',platform:'TikTok Shop',region:'US'}]}});
+  assert.equal(result[0].shopId,'new');
+  assert.equal(result[0].region,'US');
+  assert.equal(result[0].available,false);
+});
+
 test('settings page can append the AdsPower card without throwing on a const reassignment', async () => {
   const source = await readFile(path.join(projectRoot, 'public', 'app.js'), 'utf8');
   assert.match(source, /let googleConnectionCard=/);
@@ -92,6 +103,22 @@ test('HTML, JavaScript, and CSS are served without stale browser caching', async
   assert.match(html, /src="\/setup\.js\?v=[^"]+"/);
   const { version } = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'));
   assert.ok(html.includes(`src="/ops.js?v=${version}"`));
+});
+
+test('completed daily run shows one report with zero new orders and escaped shop text', async () => {
+  const source=await readFile(path.join(projectRoot,'public','ops.js'),'utf8');
+  const modal={innerHTML:''};
+  const document={addEventListener(){},querySelector:selector=>selector==='#modal-root'?modal:null};
+  const window={};
+  new Function('window','document','fetch','setTimeout',source)(window,document,async()=>({}),()=>{});
+  window.ShopFlowOps.observeDailyRun(null);
+  window.ShopFlowOps.observeDailyRun({id:'run-1',status:'completed',shopName:'<Shop>',orderCount:3,newOrderCount:0,sheetWritten:0,labelsUploaded:0});
+  assert.match(modal.innerHTML,/Không có đơn mới/);
+  assert.match(modal.innerHTML,/&lt;Shop&gt;/);
+  assert.doesNotMatch(modal.innerHTML,/<Shop>/);
+  modal.innerHTML='';
+  window.ShopFlowOps.observeDailyRun({id:'run-1',status:'completed',shopName:'<Shop>'});
+  assert.equal(modal.innerHTML,'');
 });
 
 test('RPA clicks resolve the current profile and shop and never act on mismatched data', async () => {

@@ -30,6 +30,13 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
     const summary = summarize(job);
     return summary.success >= job.targetSuccesses && summary.processed >= job.targetRows;
   }
+  async function profileAlreadyClosed(job) {
+    if (typeof profileAdapter.inspectExistingBrowserSession !== 'function') return false;
+    try {
+      const session = await profileAdapter.inspectExistingBrowserSession(job.profileId);
+      return session?.apiReachable === true && session.profileOpen === false;
+    } catch { return false; }
+  }
   async function closeAndFinish(job, terminal) {
     if (closeTasks.has(job.id)) return closeTasks.get(job.id);
     const task = (async () => {
@@ -39,20 +46,27 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
       await persist();
       if (job.profileOpenedByJob) {
         try {
-          await profileAdapter.closeProfile(job.profileId);
+          if (!await profileAlreadyClosed(job)) await profileAdapter.closeProfile(job.profileId);
           job.profileOpenedByJob = false;
           job.profileClosedAt = new Date().toISOString();
           job.closeError = '';
         } catch (error) {
+          if (await profileAlreadyClosed(job)) {
+            job.profileOpenedByJob = false;
+            job.profileClosedAt = new Date().toISOString();
+            job.closeError = '';
+          } else {
           job.status = 'close_error';
           job.closeError = cleanText(error.message, 240);
           job.error = 'Chưa đóng được profile do lượt chạy mở; hàng đợi tạm dừng để nhân viên kiểm tra.';
           await persist();
           return false;
+          }
         }
       }
       const finalStatus = job.runStopRequested && terminal === 'completed' ? 'stopped' : terminal;
       job.status = finalStatus;
+      if (job.error === 'Chưa đóng được profile do lượt chạy mở; hàng đợi tạm dừng để nhân viên kiểm tra.') job.error = '';
       delete job.terminalStatus;
       await persist();
       return true;
@@ -118,6 +132,14 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
       await persist();
     }
     await launchNext();
+  }
+  async function reconcileClosedProfiles() {
+    for (const job of (state().adsPower.jobs || []).filter(item => item.status === 'close_error')) {
+      if (closeTasks.has(job.id) || !await profileAlreadyClosed(job)) continue;
+      const terminal = job.runStopRequested && job.terminalStatus === 'completed' ? 'stopped' : job.terminalStatus || 'stopped';
+      await closeAndFinish(job, terminal);
+      await launchNext();
+    }
   }
   async function start(input) {
     const data = state().adsPower;
@@ -362,7 +384,7 @@ export function createJobCoordinator({ getState, persist, profileAdapter }) {
     try { return await task; }
     finally { orderSyncTasks.delete(key); }
   }
-  return { start, record, reportShopMismatch, pause, stop, stopRun, retry, runOrderSync, summarize };
+  return { start, record, reportShopMismatch, pause, stop, stopRun, retry, runOrderSync, reconcileClosedProfiles, summarize };
 }
 
 export const SUPPORTED_JOB_TYPES = [
