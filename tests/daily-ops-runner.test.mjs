@@ -100,3 +100,40 @@ test('a mismatched barcode stops the job before Drive', async () => {
   assert.equal(calls.upload.length,0);
   assert.equal(runner.isRunning(),false);
 });
+
+test('one daily pass processes selected profiles sequentially and aggregates their report', async () => {
+  const order=[];
+  const {runner}=makeRunner({
+    syncOrders:async ({profileId})=>{order.push(profileId);return completedSync(profileId==='profile-1'?[]:[{orderId:'ORD-2'}]);},
+    resolveLabel:async()=>({status:'available',label:{id:'label-2'},bytes:Buffer.from('pdf')})
+  });
+  const {run}=await runner.run({targets:[{profileId:'profile-1',shopId:'shop-1',shopName:'One'},{profileId:'profile-2',shopId:'shop-2',shopName:'Two'}]});
+  assert.deepEqual(order,['profile-1','profile-2']);
+  assert.equal(run.status,'completed');
+  assert.equal(run.results.length,2);
+  assert.equal(run.results[0].newOrderCount,0);
+  assert.equal(run.results[1].newOrderCount,1);
+  assert.equal(run.newOrderCount,1);
+  assert.equal(run.sheetWritten,1);
+  assert.equal(run.labelsUploaded,1);
+  assert.ok(run.finishedAt);
+});
+
+test('missing Label in one profile is reported while the next profile still runs', async () => {
+  const scanned=[];
+  const {runner}=makeRunner({syncOrders:async ({profileId})=>{scanned.push(profileId);return completedSync([{orderId:'ORD-1'}]);},resolveLabel:async()=>({status:'missing'})});
+  const {run}=await runner.run({targets:[{profileId:'p1',shopId:'s1'},{profileId:'p2',shopId:'s2'}]});
+  assert.deepEqual(scanned,['p1','p2']);
+  assert.equal(run.status,'partial');
+  assert.equal(run.labelsPending,2);
+  assert.deepEqual(run.results.map(item=>item.status),['partial','partial']);
+});
+
+test('uncertain Drive result stops the remaining profiles', async () => {
+  const scanned=[];
+  const {runner}=makeRunner({syncOrders:async ({profileId})=>{scanned.push(profileId);return completedSync([{orderId:'ORD-1'}]);},uploadLabel:async()=>{throw new Error('uncertain');}});
+  const {run}=await runner.run({targets:[{profileId:'p1',shopId:'s1'},{profileId:'p2',shopId:'s2'}]});
+  assert.deepEqual(scanned,['p1']);
+  assert.equal(run.status,'needs_review');
+  assert.equal(run.results.length,1);
+});

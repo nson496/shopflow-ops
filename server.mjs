@@ -307,6 +307,7 @@ async function initialize() {
   state.demoRuns??=[];state.sheetSyncKeys??=[];state.demoActionRequests??=[];state.skuActions??=[];
   if(!DEMO_MODE){state=cleanDemoState(state).state;await rm(path.join(DATA_DIR,'seller-center-demo.json'),{force:true});}
   state.dailyOps??={schedule:{enabled:false,time:'09:00',timezone:'Asia/Ho_Chi_Minh',lastStartedDate:''},latestRun:null,runs:[],notifications:[]};
+  state.dailyOps.selectedProfileIds=Array.isArray(state.dailyOps.selectedProfileIds)?[...new Set(state.dailyOps.selectedProfileIds.filter(item=>typeof item==='string'))]:[];
   state.dailyOps.schedule??={enabled:false,time:'09:00',timezone:'Asia/Ho_Chi_Minh',lastStartedDate:''};
   state.dailyOps.schedule.timezone='Asia/Ho_Chi_Minh';
   if(state.dailyOps.latestRun&&state.dailyOps.reviewAcknowledgedRunId===state.dailyOps.latestRun.id&&!state.dailyOps.latestRun.reviewAcknowledgedAt)state.dailyOps.latestRun.reviewAcknowledgedAt=now();
@@ -421,13 +422,20 @@ function validRpaMapping(profile,shop){
   return Boolean(profile&&shop&&profile.shopId===shop.id&&profile.platform==='TikTok Shop'&&String(profile.region||'').trim().toUpperCase()===String(shop.market||'').trim().toUpperCase());
 }
 function dailyOpsReadiness(){
-  const reasons=[];const profileId=localReadTestConfig.profileId,shopId=localReadTestConfig.shopId;
-  const profile=state?.adsPower?.profiles?.find(item=>item.id===profileId),shop=state?.shops?.find(item=>item.id===shopId&&item.state!=='removed');
+  const reasons=[];
+  const selected=state?.dailyOps?.selectedProfileIds?.length?state.dailyOps.selectedProfileIds:[localReadTestConfig.profileId].filter(Boolean);
+  const targets=selected.map(profileId=>{
+    const profile=state?.adsPower?.profiles?.find(item=>item.id===profileId);
+    const shop=state?.shops?.find(item=>item.id===profile?.shopId&&item.state!=='removed');
+    return {profileId,shopId:shop?.id||'',profileName:profile?.name||profileId,shopName:shop?.name||'',market:shop?.market||'',valid:validRpaMapping(profile,shop),needsLogin:profile?.manualStatus==='needs_login'};
+  });
+  const first=targets[0]||{},profileId=first.profileId||'',shopId=first.shopId||'';
   if(DEMO_MODE)reasons.push('App đang ở chế độ demo.');
   if(!localReadTestReady)reasons.push('Tên miền Seller Center chưa hợp lệ.');
-  if(!profile||!shop||profile.shopId!==shopId||profile.platform!=='TikTok Shop'||String(profile.region||'').toUpperCase()!==String(shop.market||'').toUpperCase())reasons.push('Mapping Profile → Shop → thị trường chưa khớp.');
+  if(!targets.length)reasons.push('Chọn ít nhất một Profile trong Automation Center.');
+  if(targets.some(item=>!item.valid))reasons.push('Có Profile chưa liên kết đúng Shop và thị trường.');
   if(state?.adsPower?.mode!=='adspower_api')reasons.push('AdsPower Local API chưa bật trong ShopFlow.');
-  if(profile?.manualStatus==='needs_login')reasons.push('Profile đang được đánh dấu cần đăng nhập.');
+  if(targets.some(item=>item.needsLogin))reasons.push('Có Profile đang cần đăng nhập.');
   if(!GOOGLE_ORDER_WRITES_ENABLED)reasons.push('Gate ghi Google Sheet đang khóa.');
   const google=googleAdapter.status();if(!google.connected)reasons.push('Google OAuth chưa kết nối.');
   else if(!google.lastCheck?.sheets?.ok)reasons.push('Google Sheet chưa qua kiểm tra kết nối chỉ đọc.');
@@ -440,7 +448,7 @@ function dailyOpsReadiness(){
   const orderSheet=spreadsheetIdFromUrl(state.settings.sheetUrl,GOOGLE_ORDERS_ID);
   if(google.lastCheck?.sheets?.ok&&!google.lastCheck.sheets.resources.some(r=>r.name==='Đơn hàng'&&r.ok&&r.tab===orderTab&&r.spreadsheetId===orderSheet))
     reasons.push('Kiểm tra lại đúng bảng và tab đơn hàng đã chọn.');
-  return {ready:reasons.length===0,reasons,profileId,shopId,profileName:profile?.name||profileId,shopName:shop?.name||shopId,market:shop?.market||'',labelBehavior:'Tự tải PDF đã in trên TikTok và đối chiếu mã USPS trước khi lưu Drive.'};
+  return {ready:reasons.length===0,reasons,profileId,shopId,profileName:first.profileName||'',shopName:first.shopName||'',market:first.market||'',targets,selectedProfileIds:selected,labelBehavior:'Tự tải PDF đã in trên TikTok và đối chiếu mã USPS trước khi lưu Drive.'};
 }
 function integrations() { const google=googleAdapter.status();const connector=puppeteerConnector.status();const sellerUi=sellerCenterUiAdapter.status();const preview=sellerCenterPreviewReadiness();const attached=browserSessions.activeProfileIds().length>0;return {mode:DEMO_MODE?'demo':'setup',tiktok:tiktokAdapter.status(),google,etsy:etsyAdapter.status(),adspower:adspowerAdapter.status(),platformUi:platformUiAdapter.status(),sellerCenterUi:sellerUi,sellerCenterCapabilities:sellerCenterCapabilityMap({approvedScopes:preview.approvedScopes,gateReady:preview.ready}),sellerCenterPreview:{...preview,readOnly:true,ordersSyncEnabled:false,connectedProfileCount:browserSessions.activeProfileIds().length,queue:sellerCenterPreviewQueue.status()},sellerCenterLocalReadTest:{enabled:localReadTestConfig.enabled,configured:localReadTestReady,readOnly:true,profileId:localReadTestConfig.profileId,shopId:localReadTestConfig.shopId,host:localReadTestConfig.host,googleOrderWritesEnabled:GOOGLE_ORDER_WRITES_ENABLED,googleConnected:google.connected,autoOrderSyncReady:localReadTestReady&&GOOGLE_ORDER_WRITES_ENABLED&&google.connected},dailyOps:{readiness:dailyOpsReadiness()},browserSession:{mode:'server-integrated',serverIntegrated:true,connected:attached,enabled:preview.ready,activeProfileCount:browserSessions.activeProfileIds().length,connector:connector.runtime,runtimeAvailable:connector.runtimeAvailable,connectorReady:connector.ready,allowedSellerCenterHosts:connector.allowedSellerCenterHosts,message:attached?'CDP session hiện đang được gắn; trạng thái này chỉ đúng trong lúc session còn mở.':connector.message},browserControl:{demo:DEMO_MODE?demoBrowserControlAdapter.status():{enabled:false,mode:'disabled',message:'Simulator bị tắt trong chế độ cài đặt.'},live:liveBrowserControlAdapter.status()},copywriter:copywriterAdapter.status(),sheets:{connected:google.connected&&Boolean(google.lastCheck?.sheets?.ok),mode:google.mode,lastCheck:google.lastCheck?.sheets||null},drive:{connected:google.connected&&Boolean(google.lastCheck?.drive?.ok),mode:google.mode,lastCheck:google.lastCheck?.drive||null}}; }
 function spreadsheetIdFromUrl(value,fallback){const match=String(value||'').match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);return match?.[1]||fallback;}
@@ -653,7 +661,7 @@ const dailyOpsRunner=createDailyOpsRunner({
       }
       await onStage(`Đang tải và đối chiếu PDF của đơn ${order.orderId}`);
       const ready = dailyOpsReadiness();
-      if (!ready.ready || ready.profileId !== profileId || ready.shopId !== shopId) throw new Error('Cấu hình đã thay đổi.');
+      if (!ready.ready || !ready.targets.some(item=>item.profileId===profileId&&item.shopId===shopId)) throw new Error('Cấu hình đã thay đổi.');
       let bytes;
       try {
         bytes = await sellerCenterPreviewQueue.run({id:id('label'),profileId,shopId,run:async()=>{
@@ -719,7 +727,7 @@ async function runDailyOpsOnce(trigger='manual'){
   if(latest?.status==='needs_review'&&!latest.reviewAcknowledgedAt)return {ok:false,code:'DAILY_RUN_NEEDS_REVIEW',error:'Lượt trước còn kết quả chưa chắc chắn. Đối chiếu Sheet, Drive và ShopFlow rồi xác nhận trong ứng dụng trước khi chạy tiếp.',run:latest};
   const clock=vietnamDateAndTime();
   state.dailyOps.schedule.lastStartedDate=clock.date;await persist();
-  return dailyOpsRunner.run({profileId:readiness.profileId,shopId:readiness.shopId,trigger});
+  return dailyOpsRunner.run({targets:readiness.targets,trigger});
 }
 async function runDailyOpsSchedulerTick(){
   if(setupSaving||setupRestartPending||dailySchedulerTickActive||!state?.dailyOps?.schedule?.enabled)return;
@@ -1025,6 +1033,15 @@ async function route(req,res){const url=new URL(req.url,`http://${req.headers.ho
     return send(res,result.ok?200:409,{...result,queue:sellerCenterPreviewQueue.status()});
   }
   if(req.method==='GET'&&pathname==='/api/automation/daily/status')return send(res,200,{dailyOps:state.dailyOps,readiness:dailyOpsReadiness(),serverRunning:true,timezone:'Asia/Ho_Chi_Minh'});
+  if(req.method==='POST'&&pathname==='/api/automation/daily/targets'){
+    if(dailyOpsRunner.isRunning()||state.dailyOps.latestRun?.status==='running')return send(res,409,{error:'Chờ lượt đang chạy kết thúc trước khi đổi Profile.'});
+    const body=await bodyJson(req,12000),ids=Array.isArray(body.profileIds)?[...new Set(body.profileIds.map(item=>String(item).trim()).filter(Boolean))]:[];
+    if(!ids.length||ids.length>100)return send(res,422,{error:'Chọn từ 1 đến 100 Profile đã liên kết Shop.'});
+    for(const profileId of ids){const profile=state.adsPower.profiles.find(item=>item.id===profileId),shop=state.shops.find(item=>item.id===profile?.shopId&&item.state!=='removed');if(!validRpaMapping(profile,shop))return send(res,422,{error:`Profile ${profile?.name||profileId} chưa liên kết đúng Shop và thị trường.`});}
+    state.dailyOps.selectedProfileIds=ids;
+    audit('Chọn Profile cho lượt hằng ngày',`${ids.length} Profile đã liên kết`);
+    await persist();return send(res,200,{ok:true,readiness:dailyOpsReadiness()});
+  }
   if(req.method==='POST'&&pathname==='/api/automation/existing-label'){
     const ready=dailyOpsReadiness();
     if(!ready.ready||state.dailyOps?.latestRun?.status==='running')return send(res,409,{error:'Kiểm tra kết nối và chờ lượt quét kết thúc.'});

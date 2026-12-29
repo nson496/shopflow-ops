@@ -100,6 +100,12 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
     assert.equal(config.status, 200);
     const linked = await post(base, '/api/profiles/link', { id: 'fake-profile', name: 'Fake profile', shopId: shop.id, platform: 'TikTok Shop', region: shop.market });
     assert.equal(linked.status, 200);
+    const selection=await post(base,'/api/automation/daily/targets',{profileIds:['second-profile','fake-profile']});
+    assert.equal(selection.status,200);
+    assert.deepEqual(selection.body.readiness.selectedProfileIds,['second-profile','fake-profile']);
+    const selectedState=await (await fetch(`${base}/api/state`)).json();
+    assert.deepEqual(selectedState.dailyOps.selectedProfileIds,['second-profile','fake-profile']);
+    assert.equal(selectedState.integrations.dailyOps.readiness.targets.length,2);
     const normalized = await post(base, '/api/profiles/link', { id: 'fake-profile', name: 'Fake profile', shopId: shop.id, platform: 'TikTok Shop', region: ' us ' });
     assert.equal(normalized.status,200);
     assert.equal(normalized.body.profile.region,'US');

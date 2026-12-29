@@ -62,13 +62,14 @@
     reportedRuns.add(run.id);
     const done=run.status==='completed';
     showReport(done?'Lượt tự động đã hoàn thành':'Lượt tự động cần xem lại',[
-      ['Profile / Shop',`${run.profileName||run.profileId||''} / ${run.shopName||run.shopId||''}`],
+      ['Profile đã chạy',`${run.results?.length||1}/${run.targets?.length||1}`],
       ['Đơn đã quét',run.orderCount??run.ordersRead??0],
       ['Đơn mới',run.newOrderCount??run.newOrders??0],
       ['Google Sheet',`${run.sheetWritten||0} dòng đã ghi`],
       ['Google Drive',`${run.labelsUploaded||0} Label đã lưu`],
       ['Label còn chờ',run.labelsPending||0],
-      ['Trạng thái',done?'Hoàn thành và đã dừng':run.status]
+      ['Trạng thái',done?'Hoàn thành và đã dừng':run.status],
+      ...(run.results||[]).map(item=>[`${item.profileName||item.profileId} → ${item.shopName||item.shopId}`,`${item.newOrderCount||0} đơn mới · Sheet ${item.sheetWritten||0} dòng · Drive ${item.labelsUploaded||0} Label · ${item.status}`])
     ],(run.notifications||[]).map(item=>item.message).filter(Boolean).slice(0,3).join(' ' )||(done?(Number(run.newOrderCount??run.newOrders??0)===0?'Không có đơn mới trong lượt này.':'Đã ghi nhận đơn mới trong lượt này.'):'Có phần chưa xác minh xong; app không báo hoàn thành sai.'));
   }
   function observeDailyRun(run) {
@@ -310,7 +311,10 @@
     const sellerCenterNotices=(data.audit||[]).filter(item=>item.workflow==='seller_center_read_preview').map(item=>({id:item.id,at:item.at,runId:item.jobId||'',message:item.status==='waiting_staff'?'Seller Center cần nhân viên kiểm tra.':`Seller Center · ${item.category||'thông báo'} · ${item.notificationAction||''}`}));
     const seenDailyNotices=new Set();
     const dailyNotifications=[...(daily.notifications||[]),...(dailyLatest?.notifications||[]),...sellerCenterNotices].filter(item=>item?.message).sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))).filter(item=>{const key=String(item.key||item.id||`${item.runId||''}|${item.message}|${item.at||''}`);if(seenDailyNotices.has(key))return false;seenDailyNotices.add(key);return true;}).slice(0,8);
-    const dailyPanel=`<section class="panel daily-ops-panel"><div class="daily-ops-head"><div><span class="eyebrow">LUỒNG HẰNG NGÀY</span><h2>Kiểm tra đơn mới → Sheet → Label lên Drive</h2><p>Quét đơn chờ gửi, ghi Sheet và lưu PDF đã in từ TikTok vào Drive. Đơn chưa có nhãn sẽ được kiểm tra lại ở lượt sau.</p></div><span class="automation-state ${dailyLatest?.status|| (dailyReadiness.ready?'ready':'waiting_staff')}">${esc(dailyLatest?dailyStatusLabels[dailyLatest.status]||dailyLatest.status:(dailyReadiness.ready?'Sẵn sàng':'Cần cấu hình'))}</span></div><div class="daily-ops-target"><strong>${esc(dailyReadiness.profileName||'Profile chưa gắn')}</strong><span>${esc(dailyReadiness.shopName||'Shop chưa chọn')} · ${esc(dailyReadiness.market||'')}</span></div><details class="existing-label"><summary>Lưu lại Label đã in · không ghi Sheet</summary>
+    const dailyProfiles=(data.adsPower?.profiles||[]).filter(profile=>profile.platform==='TikTok Shop'&&data.shops.some(shop=>shop.id===profile.shopId&&shop.state!=='removed'&&String(shop.market).toUpperCase()===String(profile.region).toUpperCase()));
+    const dailySelected=new Set(dailyReadiness.selectedProfileIds||[]);
+    const dailyProfilePicker=`<details class="daily-profile-picker"><summary>Chọn Profile chạy hằng ngày · ${dailySelected.size} đã chọn</summary><p>Chọn nhiều Profile; app chạy lần lượt từng shop và báo cáo chung sau khi xong.</p><div class="daily-profile-list">${dailyProfiles.map(profile=>{const shop=data.shops.find(item=>item.id===profile.shopId);return `<label><input type="checkbox" data-daily-profile value="${esc(profile.id)}" ${dailySelected.has(profile.id)?'checked':''} ${dailyLatest?.status==='running'?'disabled':''}><span><strong>${esc(profile.name||profile.id)}</strong> · ${esc(shop?.name||'')} · ${esc(shop?.market||'')}</span></label>`;}).join('')||'<p>Chưa có Profile liên kết đúng Shop. Vào Profile & hàng đợi để liên kết.</p>'}</div><button class="btn btn-sm" data-ops-action="daily-save-targets" ${dailyLatest?.status==='running'?'disabled':''}>Lưu Profile đã chọn</button></details>`;
+    const dailyPanel=`<section class="panel daily-ops-panel"><div class="daily-ops-head"><div><span class="eyebrow">LUỒNG HẰNG NGÀY</span><h2>Kiểm tra đơn mới → Sheet → Label lên Drive</h2><p>Quét đơn chờ gửi, ghi Sheet và lưu PDF đã in từ TikTok vào Drive. Đơn chưa có nhãn sẽ được kiểm tra lại ở lượt sau.</p></div><span class="automation-state ${dailyLatest?.status|| (dailyReadiness.ready?'ready':'waiting_staff')}">${esc(dailyLatest?dailyStatusLabels[dailyLatest.status]||dailyLatest.status:(dailyReadiness.ready?'Sẵn sàng':'Cần cấu hình'))}</span></div><div class="daily-ops-target"><strong>${esc(dailyReadiness.targets?.length||0)} Profile đã chọn</strong><span>${esc((dailyReadiness.targets||[]).map(item=>item.profileName+' → '+item.shopName).join(' · ')||'Chọn Profile bên dưới')}</span></div>${dailyProfilePicker}<details class="existing-label"><summary>Lưu lại Label đã in · không ghi Sheet</summary>
       <p>Mở đơn trong To ship → Awaiting collection. Chọn PDF đã tải từ Shipping labels → Print history và nhập mã USPS in trên nhãn.</p>
       <input name="order" placeholder="Mã đơn TikTok" aria-label="Mã đơn TikTok">
       <input name="tracking" placeholder="22 số USPS" aria-label="Mã USPS trên nhãn">
@@ -323,10 +327,10 @@
       const profileCount=(data.adsPower?.profiles||[]).length;
       const mappedCount=(data.adsPower?.profiles||[]).filter(profile=>profile.shopId).length;
       const local=data.integrations?.sellerCenterLocalReadTest;
-      const previewStatus=local?.enabled?'Đã bật RPA đọc đơn · '+(dailyReadiness.profileName||local.profileId):preview.ready?'Gate đã cấu hình · cần kiểm tra browser/profile':'Chưa sẵn sàng · xem cấu hình ở Cài đặt';
+      const previewStatus=local?.enabled?'RPA đọc đơn đã bật cho các Profile liên kết Shop':preview.ready?'Cần kiểm tra browser/profile':'Chưa sẵn sàng · xem cấu hình ở Cài đặt';
       const googleStatus=!google.connected?'Chưa kết nối Google OAuth':!google.lastCheck?'Đã kết nối · cần kiểm tra Sheet và Drive':
         [google.lastCheck.sheets?.ok?'Đã đọc Sheet':'Cần kiểm tra Sheet',google.lastCheck.drive?.ok?'Đã thấy thư mục Drive':'Chưa truy cập được thư mục Drive'].join(' · ');
-      return `${dailyPanel}<section class="panel ops-panel"><div class="panel-head"><div><span class="eyebrow">CHẾ ĐỘ CÀI ĐẶT</span><h2 class="panel-title">Các kết nối còn cần cấu hình</h2><p class="panel-caption">RPA luôn bật. Kết nối Google và chọn profile/shop để chạy lượt.</p></div><span class="ops-mode-tag manual">${local?.enabled?"RPA ĐỌC ĐƠN ĐÃ BẬT":"RPA LUÔN BẬT"}</span></div><div class="ops-settings-grid"><article class="ops-settings-card"><strong>AdsPower</strong><span>${profileCount} profile đã lưu · ${mappedCount} mapping Shop</span><a class="btn" href="#ops">Mở Profile & hàng đợi</a></article><article class="ops-settings-card"><strong>Seller Center · chỉ đọc</strong><span>${esc(previewStatus)}</span>${local?.enabled?`<button class="btn" data-ops-action="run-local-rpa-test" data-profile-id="${esc(local.profileId)}">Đọc thử trang Orders</button>`:""}</article><article class="ops-settings-card"><strong>Google Sheets / Drive</strong><span>${esc(googleStatus)}</span><a class="btn" href="#settings">Mở Cài đặt kết nối</a></article></div></section>`;
+      return `${dailyPanel}<section class="panel ops-panel"><div class="panel-head"><div><span class="eyebrow">CHẾ ĐỘ CÀI ĐẶT</span><h2 class="panel-title">Các kết nối còn cần cấu hình</h2><p class="panel-caption">RPA luôn bật. Kết nối Google và chọn Profile/Shop để chạy lượt.</p></div><span class="ops-mode-tag manual">${local?.enabled?"RPA ĐỌC ĐƠN ĐÃ BẬT":"RPA LUÔN BẬT"}</span></div><div class="ops-settings-grid"><article class="ops-settings-card"><strong>AdsPower</strong><span>${profileCount} profile đã lưu · ${mappedCount} mapping Shop</span><a class="btn" href="#ops">Mở Profile & hàng đợi</a></article><article class="ops-settings-card"><strong>Seller Center · chỉ đọc</strong><span>${esc(previewStatus)}</span>${local?.enabled&&(dailyReadiness.targets?.[0]?.profileId||local.profileId)?`<button class="btn" data-ops-action="run-local-rpa-test" data-profile-id="${esc(dailyReadiness.targets?.[0]?.profileId||local.profileId)}">Đọc thử trang Orders</button>`:""}</article><article class="ops-settings-card"><strong>Google Sheets / Drive</strong><span>${esc(googleStatus)}</span><a class="btn" href="#settings">Mở Cài đặt kết nối</a></article></div></section>`;
     }
     const shops = (data.shops || []).filter(shop => shop.state !== 'removed');
     if (!shops.some(shop => shop.id === automationShopId)) automationShopId = '';
@@ -415,12 +419,20 @@
         finally{button.disabled=false;}
         return;
       }
+      if(action==='daily-save-targets'){
+        const profileIds=[...document.querySelectorAll('[data-daily-profile]:checked')].map(input=>input.value);
+        if(!profileIds.length)return notify('Chọn ít nhất một Profile đã liên kết Shop.','warning');
+        await api('/api/automation/daily/targets',{profileIds});refreshApp();notify(`Đã lưu ${profileIds.length} Profile cho luồng hằng ngày.`,'success');return;
+      }
       if(action==='daily-run'){
+        const profileIds=[...document.querySelectorAll('[data-daily-profile]:checked')].map(input=>input.value);
+        if(!profileIds.length)return notify('Chọn ít nhất một Profile đã liên kết Shop.','warning');
         button.disabled=true;button.textContent='Đang chạy lượt…';
         const live=document.querySelector('.daily-ops-live-status');let pollDone=false,pollStarted=false;
         if(live)live.textContent='Đang xếp lượt vào hàng đợi…';
         const poll=(async()=>{while(!pollDone){try{const response=await fetch('/api/automation/daily/status',{headers:{accept:'application/json'}});const payload=await response.json();const latest=payload.dailyOps?.latestRun;if(latest?.status==='running'){pollStarted=true;if(live)live.textContent=latest.stage||'Đang xử lý…';}else if(pollStarted&&latest&&live){live.textContent=latest.stage||'Đang hoàn tất…';}}catch{}await new Promise(resolve=>setTimeout(resolve,650));}})();
         try{
+          await api('/api/automation/daily/targets',{profileIds});
           const result=await api('/api/automation/daily/run');const run=result.run||{};
           if(live)live.textContent=run.stage||'Đã nhận kết quả.';
           refreshApp();
@@ -432,6 +444,9 @@
         return;
       }
       if(action==='daily-save-schedule'){
+        const profileIds=[...document.querySelectorAll('[data-daily-profile]:checked')].map(input=>input.value);
+        if(!profileIds.length)return notify('Chọn ít nhất một Profile trước khi lưu lịch.','warning');
+        await api('/api/automation/daily/targets',{profileIds});
         const result=await api('/api/automation/daily/schedule',{enabled:document.querySelector('#daily-schedule-enabled')?.checked===true,time:document.querySelector('#daily-schedule-time')?.value||'09:00'});
         refreshApp();notify(result.schedule.enabled?`Đã lưu lịch chạy hằng ngày lúc ${result.schedule.time} (giờ Việt Nam).`:'Đã tắt lịch chạy hằng ngày.');return;
       }

@@ -223,4 +223,4 @@ loadState().then(() => { for (const run of store().demoRuns || []) if (['queued'
 });
 window.addEventListener('shopflow:refresh',event=>loadState().then(()=>{if(event.detail?.setupSaved)toast('Đã lưu và áp dụng cấu hình.');}).catch(()=>{}));
 window.addEventListener('shopflow:automation-run',event=>{const detail=event.detail||{};if(detail.shopId)state.shop=detail.shopId;loadState().then(()=>watchDemoRun(detail.runId,detail.successMessage)).catch(error=>toast(error.message,'error'));});
-setInterval(()=>{if(!document.hidden&&!ShopFlowSetup.isSaving()&&!document.activeElement?.closest('form[data-setup-section],.ops-link-form'))loadState().catch(()=>{});},60_000);
+setInterval(()=>{if(!document.hidden&&!ShopFlowSetup.isSaving()&&!document.activeElement?.closest('form[data-setup-section],.ops-link-form,.daily-profile-picker'))loadState().catch(()=>{});},60_000);

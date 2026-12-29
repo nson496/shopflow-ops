@@ -2,6 +2,12 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.7
+
+- Automation Center cho chọn nhiều Profile AdsPower đã liên kết shop. Bấm **Lưu Profile đã chọn** một lần, sau đó **Chạy lượt ngay** hoặc lưu lịch hằng ngày.
+- App xử lý từng Profile theo thứ tự đã chọn, cộng tổng đơn mới, dòng Sheet và Label Drive, rồi hiện báo cáo chung kèm kết quả từng Profile.
+- Profile không có đơn mới vẫn được ghi nhận là đã kiểm tra. Label chưa có được báo để kiểm tra ở lượt sau; kết quả Sheet/Drive chưa chắc chắn dừng các Profile còn lại để tránh ghi lặp.
+
 ## Bản 0.2.6
 
 - RPA, AdsPower Local API và ghi đơn vào Sheet mặc định bật khi cài mới hoặc cập nhật.
@@ -23,8 +29,8 @@
 5. Lưu link Sheet, tên tab và link thư mục Drive. Chọn **Cấp quyền thư mục Label** để cấp quyền cho thư mục cũ nếu cần, rồi **Kiểm tra kết nối** và **Đọc header Sheet**.
 6. Mở AdsPower. Local API thường là `http://local.adspower.net:50325`. Chỉ nhập API key nếu AdsPower đang yêu cầu xác minh API.
 7. Trong **Profile & hàng đợi**, làm mới danh sách và liên kết profile với đúng shop/thị trường. Đăng nhập Seller Center trong profile đó.
-8. Trong Cài đặt, chọn profile cần chạy **luồng hằng ngày** ở phần RPA rồi lưu. Các profile đã liên kết khác vẫn dùng được RPA đọc đơn. Host mặc định là `seller-us.tiktok.com`; đổi khi dùng đúng Seller Center của thị trường khác.
-9. Vào **Automation Center → Chạy lượt ngay**. App hiển thị tiến độ, số dòng Sheet và số Label Drive, rồi báo hoàn tất và kết thúc lượt chạy.
+8. Trong **Automation Center → Chọn Profile chạy hằng ngày**, tick các Profile cần kiểm tra rồi bấm **Lưu Profile đã chọn**. Host mặc định là `seller-us.tiktok.com` trong Cài đặt; đổi khi dùng đúng Seller Center của thị trường khác.
+9. Bấm **Chạy lượt ngay**. App xử lý từng Profile, hiển thị tiến độ, số dòng Sheet và số Label Drive, rồi báo cáo kết quả chung và kết thúc lượt chạy.
 
 Key Google không thay thế đăng nhập OAuth, quyền Sheet/Drive hoặc phiên đăng nhập TikTok. Các tài nguyên được kiểm tra trước khi ghi. Lịch hằng ngày được cấu hình riêng theo giờ người dùng chọn và cần app/backend đang chạy.
 

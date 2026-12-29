@@ -112,13 +112,26 @@ test('completed daily run shows one report with zero new orders and escaped shop
   const window={};
   new Function('window','document','fetch','setTimeout',source)(window,document,async()=>({}),()=>{});
   window.ShopFlowOps.observeDailyRun(null);
-  window.ShopFlowOps.observeDailyRun({id:'run-1',status:'completed',shopName:'<Shop>',orderCount:3,newOrderCount:0,sheetWritten:0,labelsUploaded:0});
+  window.ShopFlowOps.observeDailyRun({id:'run-1',status:'completed',orderCount:3,newOrderCount:0,sheetWritten:0,labelsUploaded:0,results:[{profileName:'Profile',shopName:'<Shop>',newOrderCount:0,status:'completed'}]});
   assert.match(modal.innerHTML,/Không có đơn mới/);
   assert.match(modal.innerHTML,/&lt;Shop&gt;/);
   assert.doesNotMatch(modal.innerHTML,/<Shop>/);
   modal.innerHTML='';
   window.ShopFlowOps.observeDailyRun({id:'run-1',status:'completed',shopName:'<Shop>'});
   assert.equal(modal.innerHTML,'');
+});
+
+test('Automation Center offers every mapped profile for the daily batch', async () => {
+  const source=await readFile(path.join(projectRoot,'public','ops.js'),'utf8');
+  const window={};
+  new Function('window','document','fetch','setTimeout',source)(window,{addEventListener(){}},async()=>({}),()=>{});
+  const profiles=[{id:'p1',name:'One',shopId:'s1',platform:'TikTok Shop',region:'US'},{id:'p2',name:'Two',shopId:'s2',platform:'TikTok Shop',region:'US'}];
+  const data={demoMode:false,adsPower:{profiles,jobs:[]},shops:[{id:'s1',name:'Shop one',market:'US'},{id:'s2',name:'Shop two',market:'US'}],dailyOps:{},integrations:{dailyOps:{readiness:{ready:true,selectedProfileIds:['p1','p2'],targets:profiles.map(p=>({profileName:p.name,shopName:p.shopId}))}}}};
+  const html=window.ShopFlowOps.renderAutomationCenter(data);
+  assert.match(html,/value="p1" checked/);
+  assert.match(html,/value="p2" checked/);
+  assert.match(html,/2 Profile đã chọn/);
+  assert.match(html,/daily-save-targets/);
 });
 
 test('RPA clicks resolve the current profile and shop and never act on mismatched data', async () => {
