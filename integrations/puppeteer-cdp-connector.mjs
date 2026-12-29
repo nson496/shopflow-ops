@@ -119,9 +119,13 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
           }
           const page = await browser.newPage();
           try {
+            await page.setViewport?.({width:1440,height:900,deviceScaleFactor:1});
             await page.goto('https://' + hosts[0] + '/order?selected_sort=1&tab=all&view_mode=orders',
               {waitUntil:'domcontentloaded',timeout:25000});
-            await page.waitForSelector('table tbody tr', {timeout:18000});
+            await page.waitForSelector(
+              'table tbody tr,[role="table"] [role="row"],[role="grid"] [role="row"],[role="treegrid"] [role="row"]',
+              {visible:true,timeout:18000}
+            );
             await page.waitForNetworkIdle?.({idleTime:450, timeout:3500}).catch(() => {});
             const destination = new URL(page.url());
             if (destination.origin !== 'https://' + hosts[0] || destination.pathname !== '/order' ||

@@ -2,6 +2,12 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.15
+
+- Nhận diện bảng Orders dựa vào cột mã đơn và trạng thái, kể cả khi TikTok tách tiêu đề và dữ liệu hoặc hiển thị bảng dạng lưới trên cửa sổ hẹp.
+- Bỏ qua bảng ẩn và các tiêu đề lặp. Nếu có nhiều bảng đơn khác nhau cùng hiển thị, ShopFlow báo để người dùng kiểm tra.
+- Tab Orders do Auto mở dùng chiều rộng cố định để giảm khác biệt giữa các máy.
+
 ## Bản 0.2.14
 
 - Trong **Cài đặt → AdsPower Local API**, nhập địa chỉ và key từ **AdsPower → API & MCP**. Bấm **Kiểm tra API** để thử thông tin đang nhập, sau đó **Lưu AdsPower**. Để trống ô key nếu muốn giữ key đã có.

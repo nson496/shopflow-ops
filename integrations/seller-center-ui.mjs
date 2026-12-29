@@ -1,8 +1,9 @@
 import { classifySellerCenterNotice } from './seller-center-notification-policy.mjs';
+import { locateOrdersTable } from './order-table-structure.mjs';
 
 const FIELD_ALIASES = {
-  orderId: ['order id', 'order number', 'order no', 'order'],
-  status: ['status', 'order status'],
+  orderId: ['order id', 'order number', 'order no', 'order #', 'order', 'id đơn hàng', 'mã đơn hàng', 'id del pedido', 'número de pedido', 'pedido'],
+  status: ['status', 'order status', 'trạng thái đơn hàng', 'trạng thái đơn', 'trạng thái', 'estado del pedido', 'estado'],
   placedAt: ['order date', 'created time', 'order time'],
   lineId: ['line item id', 'order item id', 'order line id'],
   product: ['product', 'product name'],
@@ -10,14 +11,37 @@ const FIELD_ALIASES = {
   sku: ['seller sku', 'sku'],
   quantity: ['quantity', 'qty'],
   tracking: ['tracking number', 'tracking'],
-label: ['shipping label', 'label']
+  label: ['shipping label', 'label']
 };
 
 const normalize = value => String(value || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('en');
 const awaitingShipmentLabels = new Set(['awaiting shipment', 'to ship', 'ready to ship']);
 const summaryStatuses = new Set([...awaitingShipmentLabels, 'awaiting collection', 'shipped', 'in transit', 'delivered', 'completed', 'cancelled', 'canceled', 'on hold', 'awaiting payment']);
+const localizedStatuses = {
+  'chờ gửi': 'awaiting shipment',
+  'chờ lấy hàng': 'awaiting collection',
+  'đã gửi': 'shipped',
+  'đang vận chuyển': 'in transit',
+  'đã giao': 'delivered',
+  'hoàn tất': 'completed',
+  'đã hủy': 'canceled',
+  'chờ thanh toán': 'awaiting payment',
+  'pendiente de envío': 'awaiting shipment',
+  'listo para enviar': 'awaiting shipment',
+  'pendiente de recogida': 'awaiting collection',
+  'enviado': 'shipped',
+  'en tránsito': 'in transit',
+  'entregado': 'delivered',
+  'completado': 'completed',
+  'cancelado': 'canceled',
+  'pendiente de pago': 'awaiting payment'
+};
+const normalizedOrderStatus = raw => {
+  const label = normalize(raw);
+  return Object.hasOwn(localizedStatuses, label) ? localizedStatuses[label] : label;
+};
 const matchesRequestedStatus = (status, wanted) => {
-  const label = normalize(status);
+  const label = normalizedOrderStatus(status);
   return !wanted || (wanted === 'awaiting shipment' ? awaitingShipmentLabels.has(label) : label === wanted);
 };
 function orderIdFromSummaryCell(value) {
@@ -414,7 +438,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     return events;
   }
 
-  async function tableSnapshot(page, { pendingLabelIds, labelOrderId, maxRows = Infinity } = {}) {
+  async function accessibleOrderRows(page, rowLimit) {
     let tables;
     try { tables = typeof page.getByRole === 'function' ? roleLocator(page, 'table') : puppeteerRoleLocator(page, 'table', {}, true); }
     catch { throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không tìm thấy bảng đơn theo role; cần nhân viên kiểm tra giao diện.'); }
@@ -424,12 +448,13 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       const table = tables.nth(tableIndex);
       const headers = (await roleLocator(table, 'columnheader').allTextContents()).map(value => String(value || '').trim());
       const normalizedHeaders = headers.map(normalize);
-      if (normalizedHeaders.some(value => FIELD_ALIASES.orderId.includes(value)) && normalizedHeaders.some(value => FIELD_ALIASES.status.includes(value))) candidates.push({ table, tableIndex, headers, normalizedHeaders });
+      const hasUniqueColumn = aliases => normalizedHeaders.filter(value => aliases.includes(value)).length === 1;
+      if (hasUniqueColumn(FIELD_ALIASES.orderId) && hasUniqueColumn(FIELD_ALIASES.status)) {
+        candidates.push({ table, tableIndex, headers, normalizedHeaders });
+      }
     }
     if (candidates.length !== 1) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Không xác định được duy nhất bảng đơn có cột Order và Order status; không đọc theo vị trí phỏng đoán.');
     const candidate = candidates[0];
-    const indexes = Object.fromEntries(Object.entries(FIELD_ALIASES).map(([field, aliases]) => [field, candidate.normalizedHeaders.findIndex(header => aliases.includes(header))]));
-    const rowLimit = Number.isFinite(Number(maxRows)) ? Math.max(1, Math.min(50, Math.trunc(Number(maxRows)))) : Infinity;
     const inspectRows = async (table, limit = rowLimit) => {
       const rows = roleLocator(table, 'row');
       const matching = [];
@@ -448,10 +473,8 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     let rowInfo;
     try { rowInfo = await inspectRows(candidate.table); }
     catch { throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Bảng đơn không có row trợ năng; cần nhân viên kiểm tra giao diện.'); }
-    // Seller Center currently renders a fixed header table and a separate body
-    // table. Pair them only when exactly one sibling table has rows with the
-    // same number of cells as the recognized header; never infer cell order.
-    if (!rowInfo.matching.length) {
+    // Role-only connectors lack the DOM scope used for split tables in Puppeteer.
+    if (!rowInfo.matching.length && typeof page.evaluateHandle !== 'function') {
       const bodyCandidates = [];
       for (let i = 0; i < tableCount; i++) {
         if (i === candidate.tableIndex) continue;
@@ -470,9 +493,85 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       }
     }
     if (rowInfo.mismatched) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Số ô trong dòng bảng không khớp với số header; dừng để nhân viên kiểm tra giao diện.');
+    return { candidate, matching: rowInfo.matching };
+  }
+
+  async function structuralOrderRows(page, limit) {
+    const ref = await page.evaluateHandle(locateOrdersTable, {
+      aliases: FIELD_ALIASES,
+      statusNames: [...summaryStatuses, ...Object.keys(localizedStatuses)],
+      limit: Number.isFinite(limit) ? limit : null
+    });
+    const infoHandle = await ref.getProperty('info');
+    try {
+      const info = await infoHandle.jsonValue();
+      if (info.problem) return { problem: info };
+      const rowList = await ref.getProperty('rows');
+      try {
+        const matching = [];
+        for (const entry of (await rowList.getProperties()).values()) {
+          const row = (await entry.getProperty('row')).asElement();
+          const cellArray = await entry.getProperty('cells');
+          const cells = [];
+          try {
+            for (const handle of (await cellArray.getProperties()).values()) {
+              const element = handle.asElement();
+              cells.push({
+                innerText: () => element.evaluate(node => String(node.innerText || node.textContent || '')),
+                elementHandle: async () => element,
+                getByRole: (role, options) => puppeteerRoleLocator(element, role, options, true)
+              });
+            }
+          } finally {
+            await cellArray.dispose();
+            await entry.dispose();
+          }
+          matching.push({ cells: { nth: index => cells[index] }, rowHandle: row });
+        }
+        return {
+          candidate: { headers: info.headers, normalizedHeaders: info.headers.map(normalize) },
+          indexes: info.indexes,
+          matching
+        };
+      } finally {
+        await rowList.dispose();
+      }
+    } finally {
+      await infoHandle.dispose();
+      await ref.dispose();
+    }
+  }
+
+  async function tableSnapshot(page, { pendingLabelIds, labelOrderId, maxRows = Infinity } = {}) {
+    const rowLimit = Number.isFinite(Number(maxRows)) ? Math.max(1, Math.min(50, Math.trunc(Number(maxRows)))) : Infinity;
+    let layout;
+    let accessibleError;
+    try { layout = await accessibleOrderRows(page, rowLimit); }
+    catch (error) { accessibleError = error; }
+    if ((!layout || !layout.matching.length) && typeof page.evaluateHandle === 'function') {
+      let structure;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { structure = await structuralOrderRows(page, rowLimit); }
+        catch (error) { accessibleError ??= error; }
+        if (structure && !structure.problem && structure.matching.length) { layout = structure; break; }
+        if (structure?.problem?.problem === 'ambiguous') break;
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400));
+      }
+      if (structure?.problem) {
+        const { tableCount, matchedHeaders, matchedBodies } = structure.problem;
+        const detail = matchedBodies > 1 ? 'Có nhiều bảng đơn đang hiển thị.' :
+          matchedHeaders > 0 ? 'Tìm thấy tiêu đề, nhưng chưa ghép được dữ liệu đơn.' : 'Chưa thấy bảng có cột mã đơn và trạng thái.';
+        throw fail('SELLER_CENTER_LAYOUT_CHANGED', `${detail} Đã kiểm tra ${tableCount} bảng. Mở Manage orders → All và đợi bảng tải xong.`);
+      }
+      if (structure && !structure.problem) layout = structure;
+    }
+    if (!layout) throw accessibleError;
+    const { candidate, matching } = layout;
+    const indexes=layout.indexes || Object.fromEntries(Object.entries(FIELD_ALIASES)
+      .map(([field,aliases])=>[field,candidate.normalizedHeaders.findIndex(header=>aliases.includes(header))]));
     const values = [];
     const rowRecords = [];
-    for (const record of rowInfo.matching) {
+    for (const record of matching) {
       const { cells } = record;
       const row = {};
       for (const [field, index] of Object.entries(indexes)) {
@@ -483,17 +582,18 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         // TikTok adds dispatch countdowns below the status in the same cell.
         // Keep a recognized standalone first line so urgent orders are not
         // silently excluded by the exact status filter.
-        row[field] = field === 'status' && summaryStatuses.has(normalize(firstLine))
+        row[field] = field === 'status' && summaryStatuses.has(normalizedOrderStatus(firstLine))
           ? firstLine : cellText.replace(/\s+/g, ' ').trim();
         if (field === 'label') {
           const links = roleLocator(cell, 'link');
           if (await links.count() === 1) row.labelAvailable = true;
         }
       }
-      if (candidate.normalizedHeaders[indexes.orderId] === 'order' && row.orderId) row.orderId = orderIdFromSummaryCell(row.orderId);
+      if (row.orderId && (candidate.normalizedHeaders[indexes.orderId] === 'order'
+        || (/\s/.test(row.orderId) && /(?<!\d)\d{15,24}(?!\d)/.test(row.orderId)))) row.orderId = orderIdFromSummaryCell(row.orderId);
 
-      const labelTarget = labelOrderId && row.orderId === labelOrderId && row.status === 'Awaiting collection';
-      const dailyTarget = pendingLabelIds?.has(row.orderId) || (pendingLabelIds && awaitingShipmentLabels.has(normalize(row.status)));
+      const labelTarget = labelOrderId && row.orderId === labelOrderId && normalizedOrderStatus(row.status) === 'awaiting collection';
+      const dailyTarget = pendingLabelIds?.has(row.orderId) || (pendingLabelIds && awaitingShipmentLabels.has(normalizedOrderStatus(row.status)));
       if ((labelTarget || dailyTarget) && !row.tracking) {
         const shipping = candidate.normalizedHeaders.indexOf('shipping method');
         if (shipping >= 0 && candidate.normalizedHeaders.lastIndexOf('shipping method') === shipping) {
@@ -511,11 +611,11 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     await inspectPage(page);
     const snapshot = await tableSnapshot(page, { labelOrderId, maxRows: normalize(status) ? Infinity : maxRows });
     const rows = [];
-    const requestedStatus = normalize(status);
+    const requestedStatus = normalizedOrderStatus(status);
     for (const row of snapshot.values) {
       const orderId = String(row.orderId || '').trim();
       const statusLabel = String(row.status || '').trim();
-      if (!orderId || !statusLabel) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Má»™t dÃ²ng Ä‘Æ¡n thiáº¿u Order ID hoáº·c Status; dá»«ng Ä‘á»ƒ nhÃ¢n viÃªn kiá»ƒm tra.');
+      if (!orderId || !statusLabel) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Một dòng thiếu mã đơn hoặc trạng thái. Kiểm tra bảng Orders rồi thử lại.');
       if (!matchesRequestedStatus(statusLabel, requestedStatus)) continue;
       rows.push({
         orderId,
@@ -808,7 +908,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const orderLimit = Number(maxOrders), pageLimit = Number(maxPages);
     if (!Number.isInteger(orderLimit) || orderLimit < 1 || orderLimit > 5000) throw fail('SELLER_CENTER_ORDER_LIMIT_INVALID', 'Giới hạn đọc đơn phải từ 1 đến 5.000.');
     if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 500) throw fail('SELLER_CENTER_PAGE_LIMIT_INVALID', 'Giới hạn trang phải từ 1 đến 500.');
-    const requestedStatus = normalize(status);
+    const requestedStatus = normalizedOrderStatus(status);
     const orders = [];
     const detailIssues = [];
     const unavailableDetailCodes = new Set([
@@ -866,7 +966,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         const id = String(row.orderId || '').trim();
         if (!id || !String(row.status || '').trim()) continue;
         scannedOrders.add(id);
-        if (normalize(row.status) === 'awaiting collection') awaitingCollection.add(id);
+        if (normalizedOrderStatus(row.status) === 'awaiting collection') awaitingCollection.add(id);
         if (matchesRequestedStatus(row.status, requestedStatus)) matchedOrders.add(id);
       }
       await progress(`Đã quét danh sách trang ${pagesRead}`);
@@ -880,7 +980,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         }
         orderIds.add(orderId);
         if (!matchesRequestedStatus(rawStatus, requestedStatus)) {
-          if (pendingLabelIds?.has(orderId) && ['awaiting collection','shipped','in transit'].includes(normalize(rawStatus))) {
+          if (pendingLabelIds?.has(orderId) && ['awaiting collection','shipped','in transit'].includes(normalizedOrderStatus(rawStatus))) {
             pendingLabels.push({orderId, tracking:row.tracking || ''});
           }
           continue;
@@ -896,10 +996,10 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
           continue;
         }
         if (detail.orderId !== orderId || detail.openedViaOrderLink !== true) throw fail('SELLER_CENTER_ORDER_DETAIL_ID_UNVERIFIED', 'Chi tiết đơn mở ra không khớp Order ID của dòng tóm tắt.');
-        const normalizedStatus = /awaiting shipment|to ship|ready to ship|awaiting collection/.test(normalize(rawStatus)) ? 'awaiting_shipment'
-          : /in transit|shipped/.test(normalize(rawStatus)) ? 'in_transit'
-            : /delivered/.test(normalize(rawStatus)) ? 'delivered'
-              : /cancelled|canceled/.test(normalize(rawStatus)) ? 'cancelled' : 'unknown';
+        const normalizedStatus = /awaiting shipment|to ship|ready to ship|awaiting collection/.test(normalizedOrderStatus(rawStatus)) ? 'awaiting_shipment'
+          : /in transit|shipped/.test(normalizedOrderStatus(rawStatus)) ? 'in_transit'
+            : /delivered/.test(normalizedOrderStatus(rawStatus)) ? 'delivered'
+              : /cancelled|canceled/.test(normalizedOrderStatus(rawStatus)) ? 'cancelled' : 'unknown';
         orders.push({
           orderId, status: normalizedStatus, statusLabel: rawStatus,
           placedAt: String(detail.placedAt || row.placedAt || ''), tracking: String(detail.tracking || row.tracking || ''),
@@ -997,7 +1097,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
         const orderId = String(row.orderId || '').trim();
         const rawStatus = String(row.status || '').trim();
         if (!orderId || !rawStatus) throw fail('SELLER_CENTER_LAYOUT_CHANGED', 'Một dòng đơn thiếu Order ID hoặc Status; dừng để nhân viên kiểm tra.');
-        const normalizedStatus = normalize(rawStatus);
+        const normalizedStatus = normalizedOrderStatus(rawStatus);
         const orderStatus = /awaiting shipment|to ship|ready to ship/.test(normalizedStatus) ? 'awaiting_shipment'
           : /in transit|shipped/.test(normalizedStatus) ? 'in_transit'
             : /delivered/.test(normalizedStatus) ? 'delivered'
@@ -1053,7 +1153,7 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     if (!paginationComplete) throw fail('SELLER_CENTER_PAGINATION_UNVERIFIED', 'Không xác minh được trạng thái phân trang; dừng để tránh báo thiếu đơn.');
 
     let result = [...orders.values()];
-    if (status) result = result.filter(order => normalize(order.status) === normalize(status) || normalize(order.statusLabel) === normalize(status));
+    if (status) result = result.filter(order => normalize(order.status) === normalize(status) || normalizedOrderStatus(order.statusLabel) === normalizedOrderStatus(status));
     return { orders: result, headers: firstHeaders, pagesRead, paginationComplete: true, source: 'seller-center-ui' };
   }
 
