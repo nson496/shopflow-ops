@@ -1,8 +1,8 @@
 {
   "name": "shopflow-ops",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
-  "description": "Bảng điều hành demo cho vận hành nhiều TikTok Shop",
+  "description": "Ứng dụng Windows vận hành TikTok Shop, Google Sheet và Label trên Drive",
   "type": "module",
   "scripts": {
     "start": "node --env-file=.env server.mjs",

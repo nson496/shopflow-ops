@@ -62,6 +62,84 @@ function paginatedFakePage({pages,url='https://seller-us.tiktok.com/orders',shop
 
 const headers = ['Order ID', 'Order status', 'Order date', 'Line item ID', 'Product name', 'Variation', 'Seller SKU', 'Quantity', 'Tracking number', 'Shipping label'];
 
+test('dispatch countdown below a recognized status does not hide new or collection orders', async () => {
+  const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
+  for (const status of ['Awaiting shipment', 'Awaiting collection']) {
+    const page = fakePage({ headers, row: ['777777777777777661', status + '\nShip in 3 hours 42 minutes', '', '', '', '', '', '', '', ''] });
+    const result = await adapter.readOrderPreview({ page, status });
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].status, status);
+    assert.equal(result.rows[0].orderId, '777777777777777661');
+  }
+  const unrecognized = fakePage({ headers, row: ['777777777777777661', 'Review required\nAwaiting shipment', '', '', '', '', '', '', '', ''] });
+  assert.equal((await adapter.readOrderPreview({ page: unrecognized, status: 'Awaiting shipment' })).rows.length, 0);
+});
+
+test('Puppeteer cell locator preserves status line breaks before canonical status extraction', async () => {
+  const handle = (text = '', children = {}) => ({
+    evaluate: async fn => fn({ innerText: text, textContent: text }),
+    $$: async selector => children[selector.match(/\[role="([^"]+)"/)?.[1]] || []
+  });
+  const cells = ['777777777777777662', 'Awaiting shipment\nShip in 3 hours 42 minutes', '', '', '', '', '', '', '', ''].map(text => handle(text));
+  const table = handle('', { columnheader: headers.map(text => handle(text)), row: [handle('', { cell: cells })] });
+  const page = {
+    url: () => 'https://seller-us.tiktok.com/order', title: async () => 'Orders', evaluate: async () => false,
+    $$: async selector => selector.includes('[role="table"]') ? [table] : []
+  };
+  const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
+  const result = await adapter.readOrderPreview({ page, status: 'awaiting_shipment' });
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].status, 'Awaiting shipment');
+});
+
+test('full detail scan accepts an explicitly verified zero-result first page', async () => {
+  const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
+  const page = fakePage({ headers, row: [] });
+  page.$$ = async () => [];
+  page.evaluate = async () => true;
+  const result = await adapter.readAllOrderDetails({ page, shopName: 'Shop US', status: 'awaiting_shipment' });
+  assert.deepEqual(result.orders, []);
+  assert.equal(result.pagesRead, 1);
+  assert.equal(result.paginationComplete, true);
+  assert.equal(result.writeEnabled, false);
+});
+
+test('full detail scan never treats missing or unreadable empty-list evidence as zero orders', async () => {
+  const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
+  for (const evaluate of [undefined, async () => false, async () => { throw new Error('loading'); }]) {
+    const page = fakePage({ headers, row: [] });
+    page.$$ = async () => [];
+    page.evaluate = evaluate;
+    await assert.rejects(adapter.readAllOrderDetails({ page, shopName: 'Shop US' }), error => error.code === 'SELLER_CENTER_PAGINATION_UNCERTAIN');
+  }
+});
+
+test('zero-result detection requires visible count, table empty state, and no spinner', async () => {
+  const adapter = createSellerCenterUiAdapter({ localReadTest: true, allowedHosts: ['seller-us.tiktok.com'] });
+  for (const evidence of [
+    { count: 'Found 0 orders', empty: 'No orders yet', ok: true },
+    { count: 'Found 2 orders', empty: 'No orders yet', ok: false },
+    { count: 'Found 0 orders', empty: '', ok: false },
+    { count: 'Found 0 orders', empty: 'No orders yet', loading: true, ok: false },
+    { count: 'Found 0 orders', empty: 'No orders yet', hidden: true, ok: false }
+  ]) {
+    const page = fakePage({ headers, row: [] });
+    page.$$ = async () => [];
+    page.evaluate = async fn => {
+      const priorDocument = globalThis.document, priorStyle = globalThis.getComputedStyle;
+      const element = text => ({ innerText: text, matches: () => true, getClientRects: () => evidence.hidden ? [] : [{}] });
+      globalThis.document = { querySelectorAll: selector => selector === 'span,div,p' ? [element(evidence.count)]
+        : selector === 'table,[role="table"],.custom_scroll_table' ? [element(evidence.empty)] : evidence.loading ? [element('Loading')] : [] };
+      globalThis.getComputedStyle = () => ({ visibility: 'visible' });
+      try { return fn(); }
+      finally { globalThis.document = priorDocument; globalThis.getComputedStyle = priorStyle; }
+    };
+    const scan = adapter.readAllOrderDetails({ page, shopName: 'Shop US' });
+    if (evidence.ok) assert.equal((await scan).paginationComplete, true);
+    else await assert.rejects(scan, error => error.code === 'SELLER_CENTER_PAGINATION_UNCERTAIN');
+  }
+});
+
 test('Seller Center UI adapter verifies shop by exact accessible button name and reads only mapped order fields', async () => {
   const adapter = createSellerCenterUiAdapter({ authorizationVerified: true, allowedHosts: ['seller-us.tiktok.com'] });
   const page = fakePage({ headers, row: ['001234', 'Awaiting shipment', '2026-12-15 08:20', '', 'Nail set', 'M', 'SKU-1', '2', 'TRACK-1', 'Download'] });

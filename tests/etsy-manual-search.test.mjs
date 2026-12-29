@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = await readFile(path.join(projectRoot, 'public', 'ideas.js'), 'utf8');
-const match = source.match(/function manualEtsySearchTarget\([\s\S]*?\n}\n/);
+const match = source.match(/function manualEtsySearchTarget\([\s\S]*?\r?\n}\r?\n/);
 assert.ok(match, 'manual Etsy search helper exists in the Idea page');
 const context = { URL, ideaSearchValues: { source: 'etsy' } };
 runInNewContext(`globalThis.searchTarget = (${match[0].trim()});`, context);

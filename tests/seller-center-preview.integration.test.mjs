@@ -54,6 +54,11 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
   try {
     await Promise.all(['server.mjs', 'integrations', 'public', 'package.json'].map(entry => cp(path.join(projectRoot, entry), path.join(tempRoot, entry), { recursive: true })));
     await mkdir(path.join(tempRoot, 'data'), { recursive: true });
+    await writeFile(path.join(tempRoot, 'data', 'state.json'), JSON.stringify({
+      shops: [{ id: 'test-shop', name: 'Configured shop', market: 'US', state: 'ready' }],
+      orders: [], messages: [], products: [], settings: { mapping: {} },
+      adsPower: { mode: 'adspower_api', profiles: [], jobs: [] }
+    }));
     await mkdir(path.join(tempRoot, 'node_modules', 'puppeteer-core'), { recursive: true });
     await new Promise(resolve => adspowerServer.listen(0, '127.0.0.1', resolve));
     const adspowerPort = adspowerServer.address().port;
@@ -61,14 +66,14 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
     const base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, ['server.mjs'], { cwd: tempRoot, env: {
       ...process.env,
-      APP_MODE: 'demo', PORT: String(port), HOST: '127.0.0.1',
+      APP_MODE: 'live', PORT: String(port), HOST: '127.0.0.1',
       ADSPOWER_LOCAL_API_BASE: `http://127.0.0.1:${adspowerPort}`,
-      SELLER_CENTER_PREVIEW_ENABLED: 'true', SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED: 'true',
-      SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE: 'test-written-scope',
-      SELLER_CENTER_TIKTOK_APPROVED_SCOPES: 'orders_read_preview_safe_info_dismissal',
-      SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON: JSON.stringify([{ allMappedProfiles: true, scopes: ['orders_read_preview_safe_info_dismissal'] }]),
+      SELLER_CENTER_PREVIEW_ENABLED: 'false', SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED: 'false',
+      SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE: '',
+      SELLER_CENTER_TIKTOK_APPROVED_SCOPES: '',
+      SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON: '[]',
       SELLER_CENTER_ALLOWED_HOSTS: 'seller-us.tiktok.com',
-      SELLER_CENTER_LOCAL_READ_TEST_ENABLED: 'true', SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID: 'fake-profile', SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID: 'shop-us', SELLER_CENTER_LOCAL_READ_TEST_HOST: 'seller-us.tiktok.com',
+      SELLER_CENTER_LOCAL_READ_TEST_ENABLED: 'false', SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID: 'fake-profile', SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID: 'test-shop', SELLER_CENTER_LOCAL_READ_TEST_HOST: 'seller-us.tiktok.com',
       GOOGLE_ORDER_WRITES_ENABLED: 'false',
       GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', APP_ENCRYPTION_KEY: '', GOOGLE_ORDERS_SPREADSHEET_ID: '', GOOGLE_IDEAS_SPREADSHEET_ID: '', GOOGLE_DRIVE_FOLDER_ID: ''
     }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -156,8 +161,8 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
     assert.equal(createdJob.body.jobs[0].status, 'waiting_staff');
     const orderJobId = createdJob.body.jobs[0].id;
     const blockedJobSync = await post(base, '/api/seller-center/local-orders-sync', { jobId: orderJobId, profileId: 'fake-profile', shopId: shop.id, confirmShopMapping: true, confirmReadOnlyTest: true, maxOrders: 10, maxPages: 5 });
-    assert.equal(blockedJobSync.status, 423);
-    assert.equal(blockedJobSync.body.code, 'ORDER_JOB_SHEET_WRITE_DISABLED');
+    assert.equal(blockedJobSync.status, 409);
+    assert.equal(blockedJobSync.body.code, 'ORDER_JOB_GOOGLE_NOT_CONNECTED');
     const syncedOrders = await post(base, '/api/seller-center/local-orders-sync', { profileId: 'fake-profile', shopId: shop.id, confirmShopMapping: true, confirmReadOnlyTest: true, maxOrders: 10, maxPages: 5 });
     assert.equal(syncedOrders.status, 200, JSON.stringify(syncedOrders.body));
     assert.equal(syncedOrders.body.status, 'partial');
@@ -165,7 +170,7 @@ test('Seller Center RPA order sync merges locally, reports Sheet gate, and prese
     assert.equal(syncedOrders.body.appSync.updated, 0);
     assert.equal(syncedOrders.body.shop.name, shop.name);
     assert.equal(syncedOrders.body.profile.name, 'Fake profile');
-    assert.equal(syncedOrders.body.sheetSync.status, 'disabled');
+    assert.equal(syncedOrders.body.sheetSync.status, 'not_connected');
     assert.equal(syncedOrders.body.workspaceWritten, true);
     assert.equal(syncedOrders.body.platformReadOnly, true);
     assert.equal(JSON.stringify(syncedOrders.body).includes('PRIVATE DETAIL BUYER'), false);

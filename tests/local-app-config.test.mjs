@@ -35,23 +35,30 @@ test('resources accept URLs, preserve unrelated secrets, and reject invalid URLs
   await assert.rejects(saveSetupConfig({root,env,state,origin,body:{sheets:{ordersUrl:'https://evil.invalid/spreadsheets/d/id'}}}));
   assert.equal(await readFile(path.join(root,'data','app-config.json'),'utf8'),before);
 }));
-test('RPA requires a matching mapped profile and saves exact target instead of all profiles',()=>workspace(async root=>{
-  const rpa={enabled:true,profileId:'configured-profile',host:'seller-us.tiktok.com',approvalConfirmed:true,approvalReference:'Confirmed ticket TTS-2026-42'};
-  for(const change of [{profileId:'missing'},{host:'https://seller-us.tiktok.com/orders'},{approvalConfirmed:false},{approvalReference:'SAMPLE ONLY NOT VALID'}])await assert.rejects(saveSetupConfig({root,env:{},state,origin,body:{rpa:{...rpa,...change}}}));
+test('RPA saves a mapped target without approval fields and still rejects a wrong profile or hostname',()=>workspace(async root=>{
+  const rpa={profileId:'configured-profile',host:'seller-us.tiktok.com'};
+  for(const change of [{profileId:'missing'},{host:'https://seller-us.tiktok.com/orders'}])await assert.rejects(saveSetupConfig({root,env:{},state,origin,body:{rpa:{...rpa,...change}}}));
   await saveSetupConfig({root,env:{},state,origin,body:{rpa}});const env={};await loadStoredAppConfig(root,env);
-  const targets=JSON.parse(env.SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON);
-  assert.equal(targets.length,1);assert.equal(targets[0].shopId,'configured-shop');assert.equal(targets[0].allMappedProfiles,undefined);
+  assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID,'configured-shop');
+  assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID,'configured-profile');
+  assert.equal(env.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED,undefined);
+  assert.equal(publicSetupConfig(env,state,origin).rpa.approvalConfirmed,undefined);
   await saveSetupConfig({root,env,state,origin,body:{rpa:{...rpa,enabled:false}}});await loadStoredAppConfig(root,env);assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');
 }));
 test('RPA stays on across fresh installs and upgrades of old disabled settings',()=>workspace(async root=>{
   const env={SELLER_CENTER_LOCAL_READ_TEST_ENABLED:'false',SELLER_CENTER_PREVIEW_ENABLED:'false'};
   await loadStoredAppConfig(root,env);
   assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');assert.equal(env.SELLER_CENTER_PREVIEW_ENABLED,'true');
+  assert.equal(env.GOOGLE_ORDER_WRITES_ENABLED,'true');
+  assert.equal(env.SELLER_CENTER_ALLOWED_HOSTS,'seller-us.tiktok.com');
+  assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID,undefined);
   await mkdir(path.join(root,'data'));
-  await writeFile(path.join(root,'data','app-config.json'),JSON.stringify({version:1,values:{SELLER_CENTER_LOCAL_READ_TEST_ENABLED:'false',SELLER_CENTER_PREVIEW_ENABLED:'false',GOOGLE_CLIENT_SECRET:'LOCAL_EXISTING_SECRET'}}));
+  await writeFile(path.join(root,'data','app-config.json'),JSON.stringify({version:1,values:{SELLER_CENTER_LOCAL_READ_TEST_ENABLED:'false',SELLER_CENTER_PREVIEW_ENABLED:'false',GOOGLE_ORDER_WRITES_ENABLED:'false',GOOGLE_CLIENT_SECRET:'LOCAL_EXISTING_SECRET'}}));
   await loadStoredAppConfig(root,env);
   assert.equal(env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED,'true');assert.equal(env.SELLER_CENTER_PREVIEW_ENABLED,'true');assert.equal(env.GOOGLE_CLIENT_SECRET,'LOCAL_EXISTING_SECRET');
   assert.equal(publicSetupConfig(env,state,origin).rpa.policy,'always-on');
+  assert.equal(publicSetupConfig(env,state,origin).sheets.writesEnabled,true);
+  assert.equal(env.GOOGLE_CLIENT_SECRET,'LOCAL_EXISTING_SECRET');
 }));
 test('startup ignores unmanaged config keys and a corrupt config is never overwritten',()=>workspace(async root=>{
   await mkdir(path.join(root,'data'));const file=path.join(root,'data','app-config.json');

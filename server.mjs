@@ -18,7 +18,6 @@ import { createSequentialTaskQueue } from './integrations/sequential-task-queue.
 import { createSellerCenterUiAdapter } from './integrations/seller-center-ui.mjs';
 import { createSellerCenterLocalReadTest } from './integrations/seller-center-local-read-test.mjs';
 import { isSellerCenterStaffStop } from './integrations/seller-center-notification-policy.mjs';
-import { parseApprovedSellerCenterTargets, approvedSellerCenterTargetHasScope, isUsableSellerCenterApprovalReference } from './integrations/seller-center-approval-scope.mjs';
 import { sellerCenterCapabilityMap } from './integrations/seller-center-capabilities.mjs';
 import { createPlatformUiAdapter } from './integrations/platform-ui.mjs';
 import { createJobCoordinator } from './integrations/job-coordinator.mjs';
@@ -102,31 +101,24 @@ const localReadTestConfig={
 const localReadTestReady=localReadTestConfig.enabled&&Boolean(localReadTestConfig.profileId&&localReadTestConfig.shopId)&&validSellerCenterHost(localReadTestConfig.host);
 const automationPreviews=new Map();
 const automationConfirmationLocks=new Set();
-const sellerCenterApprovedTargets=parseApprovedSellerCenterTargets(process.env.SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON);
 const SELLER_CENTER_ORDER_PREVIEW_SCOPE='orders_read_preview_safe_info_dismissal';
 function sellerCenterPreviewTargetAllowed(profileId,shop){
-  return approvedSellerCenterTargetHasScope(sellerCenterApprovedTargets.targets,{shopId:shop.id,profileId,market:shop.market,scope:SELLER_CENTER_ORDER_PREVIEW_SCOPE});
+  const profile=state?.adsPower?.profiles?.find(item=>item.id===profileId);
+  return Boolean(shop&&shop.state!=='removed'&&profile&&profile.shopId===shop.id&&profile.platform==='TikTok Shop'&&profile.region&&String(profile.region).toUpperCase()===String(shop.market).toUpperCase());
 }
 function sellerCenterPreviewReadiness(){
   const enabledFlag=String(process.env.SELLER_CENTER_PREVIEW_ENABLED||'').trim().toLowerCase()==='true';
-  const writtenApprovalConfirmed=String(process.env.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED||'').trim().toLowerCase()==='true';
-  const approvalReferencePresent=isUsableSellerCenterApprovalReference(process.env.SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE);
-  const approvedScopes=[...new Set(String(process.env.SELLER_CENTER_TIKTOK_APPROVED_SCOPES||'').split(',').map(scope=>scope.trim().toLowerCase()).filter(Boolean))];
+  // All mapped shops use the installed workflow. Legacy approval metadata is
+  // retained on disk for upgrades, but is no longer a per-machine setup gate.
   const requiredScope=SELLER_CENTER_ORDER_PREVIEW_SCOPE;
-  const scopeAllowed=approvedScopes.includes(requiredScope);
-  const targetScopeConfigured=sellerCenterApprovedTargets.targets.some(target=>target.scopes.includes(requiredScope));
+  const approvedScopes=[requiredScope];
   const hasAllowlist=sellerCenterHosts.length>0;
-  const ready=enabledFlag&&writtenApprovalConfirmed&&approvalReferencePresent&&scopeAllowed&&targetScopeConfigured&&!sellerCenterApprovedTargets.error&&hasAllowlist&&invalidSellerCenterHostCount===0;
+  const ready=enabledFlag&&hasAllowlist&&invalidSellerCenterHostCount===0;
   const reasons=[];
   if(!enabledFlag)reasons.push('SELLER_CENTER_PREVIEW_ENABLED chưa được bật.');
-  if(!writtenApprovalConfirmed)reasons.push('Chưa có xác nhận cấu hình về chấp thuận bằng văn bản của TikTok; xác nhận của chủ shop không thay thế chấp thuận này.');
-  if(!approvalReferencePresent)reasons.push('Thiếu tham chiếu chấp thuận TikTok hoặc tham chiếu đang là mã mẫu/vô hiệu.');
-  if(!scopeAllowed)reasons.push(`Phạm vi ${requiredScope} chưa được liệt kê trong SELLER_CENTER_TIKTOK_APPROVED_SCOPES.`);
-  if(sellerCenterApprovedTargets.error)reasons.push(sellerCenterApprovedTargets.error);
-  else if(!targetScopeConfigured)reasons.push(`Chưa có shop/Profile/market được cấp phạm vi ${requiredScope}.`);
   if(!hasAllowlist)reasons.push('SELLER_CENTER_ALLOWED_HOSTS đang trống.');
   if(invalidSellerCenterHostCount)reasons.push('SELLER_CENTER_ALLOWED_HOSTS có giá trị không phải hostname hợp lệ; sửa allowlist rồi khởi động lại.');
-  return {enabledFlag,writtenApprovalConfirmed,approvalReferencePresent,approvedScopes,requiredScope,scopeAllowed,approvedTargetCount:sellerCenterApprovedTargets.targets.length,targetScopeConfigured,hasAllowlist,invalidHostCount:invalidSellerCenterHostCount,ready,allowedHosts:sellerCenterHosts,reasons};
+  return {enabledFlag,policy:'always-on',targetPolicy:'mapped-profiles',approvedScopes,requiredScope,hasAllowlist,invalidHostCount:invalidSellerCenterHostCount,ready,allowedHosts:sellerCenterHosts,reasons};
 }
 const sellerCenterUiAdapter=createSellerCenterUiAdapter({authorizationVerified:sellerCenterPreviewReadiness().ready,allowedHosts:sellerCenterHosts});
 const liveBrowserControlAdapter=createSellerCenterBrowserControlAdapter({browserSessions,sellerCenterUiAdapter,enabled:false,capabilities:{readOrders:false,readMessages:false,sendReply:false,publishListing:false,downloadLabel:false}});
@@ -375,7 +367,7 @@ async function initialize() {
   for(const order of state.orders)if(order.manualImport){order.recipient={masked:true};order.note='';order.labelUrl='';for(const item of order.items||[])item.labelUrl='';}
   for(const record of state.orderImports)delete record.filename;
   state.adsPower??={mode:'manual',apiBase:process.env.ADSPOWER_LOCAL_API_BASE||ADSPOWER_DEFAULT_BASE,profiles:[],jobs:[],platformLiveEnabled:false};
-  state.adsPower.mode=state.adsPower.mode==='adspower_api'?'adspower_api':'manual';
+  state.adsPower.mode=!DEMO_MODE||state.adsPower.mode==='adspower_api'?'adspower_api':'manual';
   state.adsPower.apiBase=String(state.adsPower.apiBase||process.env.ADSPOWER_LOCAL_API_BASE||ADSPOWER_DEFAULT_BASE);
   state.adsPower.profiles??=[];state.adsPower.jobs??=[];state.adsPower.platformLiveEnabled=false;
   // After a restart, ownership is unknown. Never close a browser based on stale ownership state.

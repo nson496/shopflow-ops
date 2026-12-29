@@ -90,7 +90,8 @@ test('HTML, JavaScript, and CSS are served without stale browser caching', async
   const html = await readFile(path.join(projectRoot, 'public', 'index.html'), 'utf8');
   assert.match(html, /src="\/app\.js\?v=[^"]+"/);
   assert.match(html, /src="\/setup\.js\?v=[^"]+"/);
-  assert.match(html, /src="\/ops\.js\?v=20261226-label-pdf"/);
+  const { version } = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'));
+  assert.ok(html.includes(`src="/ops.js?v=${version}"`));
 });
 
 test('RPA clicks resolve the current profile and shop and never act on mismatched data', async () => {

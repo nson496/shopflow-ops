@@ -64,7 +64,7 @@ export function createSetupState(seed) {
   state.demoActionRequests = [];
   state.demoPackageSuggestions = [];
   if (state.adsPower && typeof state.adsPower === 'object') {
-    state.adsPower = { ...state.adsPower, profiles: [], jobs: [], platformLiveEnabled: false };
+    state.adsPower = { ...state.adsPower, mode: 'adspower_api', profiles: [], jobs: [], platformLiveEnabled: false };
   }
   return state;
 }

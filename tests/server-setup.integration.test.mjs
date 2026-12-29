@@ -75,6 +75,8 @@ test('default live setup removes sample records, keeps shop/profile/settings and
     assert.equal(state.shops[0].name, 'Configured shop');
     assert.equal(state.adsPower.profiles[0].shopId, 'shop-us');
     assert.equal(state.adsPower.mode, 'adspower_api');
+    assert.equal(state.integrations.sellerCenterPreview.ready, true, 'RPA is enabled without per-machine approval metadata');
+    assert.equal(state.integrations.sellerCenterLocalReadTest.googleOrderWritesEnabled, true);
     assert.equal(state.settings.sheetTab, 'Orders');
     assert.equal(state.dailyOps.schedule.enabled, false);
     const dailyStatus = await (await fetch(`${base}/api/automation/daily/status`)).json();

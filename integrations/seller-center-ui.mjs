@@ -14,6 +14,7 @@ label: ['shipping label', 'label']
 };
 
 const normalize = value => String(value || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('en');
+const summaryStatuses = new Set(['awaiting shipment', 'awaiting collection', 'shipped', 'in transit', 'delivered', 'completed', 'cancelled', 'canceled', 'on hold', 'awaiting payment']);
 function orderIdFromSummaryCell(value) {
   // The Seller Center list combines its order ID and timestamp in one cell.
   // This strict fallback is for preview only; ambiguous cells must stop.
@@ -70,7 +71,7 @@ function puppeteerRoleLocator(root, role, options = {}, snapshot = false) {
   const element = index => {
     const handleAt = async () => (await query())[index] || null;
     return {
-      async innerText() { const handle = await handleAt(); return handle ? elementText(handle) : ''; },
+      async innerText() { const handle = await handleAt(); return handle ? handle.evaluate(node => String(node.innerText || node.textContent || '')) : ''; },
       async elementHandle() { return handleAt(); },
       async isVisible() { const handle = await handleAt(); return handle ? handle.evaluate(node => { const style = getComputedStyle(node); const box = node.getBoundingClientRect(); return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0; }) : false; },
       async isDisabled() { const handle = await handleAt(); return handle ? handle.evaluate(node => node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true') : true; },
@@ -425,7 +426,13 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       for (const [field, index] of Object.entries(indexes)) {
         if (index < 0) continue;
         const cell = cells.nth(index);
-        row[field] = String((await cell.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+        const cellText = String((await cell.innerText().catch(() => '')) || '');
+        const firstLine = cellText.split(/\r?\n/).map(value => value.trim()).find(Boolean) || '';
+        // TikTok adds dispatch countdowns below the status in the same cell.
+        // Keep a recognized standalone first line so urgent orders are not
+        // silently excluded by the exact status filter.
+        row[field] = field === 'status' && summaryStatuses.has(normalize(firstLine))
+          ? firstLine : cellText.replace(/\s+/g, ' ').trim();
         if (field === 'label') {
           const links = roleLocator(cell, 'link');
           if (await links.count() === 1) row.labelAvailable = true;
@@ -755,6 +762,25 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       await verifyShop({ page, expectedShopId: shopId, expectedShopName: shopName });
       const summary = await tableSnapshot(page, { maxRows: Infinity, pendingLabelIds });
       if (pagesRead === 0) firstHeaders = summary.headers;
+      // An empty DOM alone can mean loading or a changed layout. Accept zero
+      // only on the first page, with both Seller Center's explicit zero count
+      // and its visible table empty state, and no active loading indicator.
+      if (!summary.values.length && pagesRead === 0 && typeof page.evaluate === 'function') {
+        const verifiedEmpty = await page.evaluate(() => {
+          const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+          const text = el => String(el.innerText || '').replace(/\s+/g, ' ').trim();
+          const zeroCount = [...document.querySelectorAll('span,div,p')].some(el => visible(el) && /^Found 0 orders$/i.test(text(el)));
+          const emptyTable = [...document.querySelectorAll('table,[role="table"],.custom_scroll_table')].some(el => visible(el)
+            && (el.matches('table,[role="table"]') || el.querySelector('table,[role="table"]'))
+            && /(?:^|\n)\s*No orders yet\s*(?:\n|$)/i.test(el.innerText || ''));
+          const loading = [...document.querySelectorAll('[aria-busy="true"],[role="progressbar"],.arco-spin-loading,.core-spin-loading')].some(visible);
+          return zeroCount && emptyTable && !loading;
+        }).catch(() => false);
+        if (verifiedEmpty === true) {
+          if (typeof onProgress === 'function') await onProgress('Đã xác nhận danh sách có 0 đơn');
+          return { source: 'seller-center-ui', orders, pendingLabels, headers: firstHeaders, pagesRead: 1, paginationComplete: true, personalDataRead: false, writeEnabled: false };
+        }
+      }
       const signature = summary.values.map(row => `${row.orderId}\u001f${row.status}\u001f${row.placedAt}`).join('\u001e');
       if (!summary.values.length || pageSignatures.has(signature)) throw fail('SELLER_CENTER_PAGINATION_UNCERTAIN', 'Danh sách đơn rỗng hoặc lặp trang; dừng để tránh báo thiếu dữ liệu.');
       pageSignatures.add(signature);

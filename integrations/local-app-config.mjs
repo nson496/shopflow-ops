@@ -3,11 +3,14 @@ import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const KEYS = new Set(['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','APP_ENCRYPTION_KEY','GOOGLE_REDIRECT_URI','GOOGLE_ORDERS_SPREADSHEET_ID','GOOGLE_ORDERS_TAB','GOOGLE_SKU_TAB','GOOGLE_IDEAS_SPREADSHEET_ID','GOOGLE_IDEA_TAB','GOOGLE_IDEA_CRITERIA_TAB','GOOGLE_DRIVE_FOLDER_ID','GOOGLE_ORDER_WRITES_ENABLED','ADSPOWER_LOCAL_API_KEY','SELLER_CENTER_LOCAL_READ_TEST_ENABLED','SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID','SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID','SELLER_CENTER_LOCAL_READ_TEST_HOST','SELLER_CENTER_ALLOWED_HOSTS','SELLER_CENTER_PREVIEW_ENABLED','SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED','SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE','SELLER_CENTER_TIKTOK_APPROVED_SCOPES','SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON']);
-const scope = 'orders_read_preview_safe_info_dismissal';
 // Product policy for all releases. Enablement does not bypass workflow checks.
 export function enableRpaPolicy(env) {
-  env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED = 'true';
-  env.SELLER_CENTER_PREVIEW_ENABLED = 'true';
+  const live = env.APP_MODE !== 'demo';
+  env.SELLER_CENTER_LOCAL_READ_TEST_ENABLED = String(live);
+  env.SELLER_CENTER_PREVIEW_ENABLED = String(live);
+  env.GOOGLE_ORDER_WRITES_ENABLED = env.APP_MODE === 'demo' ? 'false' : 'true';
+  env.SELLER_CENTER_LOCAL_READ_TEST_HOST ||= 'seller-us.tiktok.com';
+  env.SELLER_CENTER_ALLOWED_HOSTS ||= env.SELLER_CENTER_LOCAL_READ_TEST_HOST;
 }
 const filePath = root => path.join(root, 'data', 'app-config.json');
 const invalid = message => Object.assign(new Error(message), { status: 422 });
@@ -37,8 +40,8 @@ export function publicSetupConfig(env, state, origin) {
   const settings = state?.settings || {};
   return {
     google: { clientId: env.GOOGLE_CLIENT_ID || '', secretSaved: Boolean(env.GOOGLE_CLIENT_SECRET), encryptionReady: Boolean(env.APP_ENCRYPTION_KEY), redirectUri: env.GOOGLE_REDIRECT_URI || `${origin}/api/integrations/google/callback` },
-    sheets: { ordersUrl: settings.sheetUrl || (env.GOOGLE_ORDERS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_ORDERS_SPREADSHEET_ID}/edit` : ''), orderTab: settings.sheetTab || env.GOOGLE_ORDERS_TAB || '#Order_T12', skuTab: settings.skuTab || env.GOOGLE_SKU_TAB || 'SKU', ideasUrl: env.GOOGLE_IDEAS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_IDEAS_SPREADSHEET_ID}/edit` : '', ideaTab: settings.ideaTab || env.GOOGLE_IDEA_TAB || 'IDEA NAIL', criteriaTab: env.GOOGLE_IDEA_CRITERIA_TAB || 'Tiêu chí', folderUrl: settings.driveFolderUrl || (env.GOOGLE_DRIVE_FOLDER_ID ? `https://drive.google.com/drive/folders/${env.GOOGLE_DRIVE_FOLDER_ID}` : ''), writesEnabled: env.GOOGLE_ORDER_WRITES_ENABLED === 'true' },
-    rpa: { enabled: true, policy: 'always-on', profileId: env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID || '', host: env.SELLER_CENTER_LOCAL_READ_TEST_HOST || '', approvalReference: env.SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE || '', approvalConfirmed: env.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED === 'true', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) }
+    sheets: { ordersUrl: settings.sheetUrl || (env.GOOGLE_ORDERS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_ORDERS_SPREADSHEET_ID}/edit` : ''), orderTab: settings.sheetTab || env.GOOGLE_ORDERS_TAB || '#Order_T12', skuTab: settings.skuTab || env.GOOGLE_SKU_TAB || 'SKU', ideasUrl: env.GOOGLE_IDEAS_SPREADSHEET_ID ? `https://docs.google.com/spreadsheets/d/${env.GOOGLE_IDEAS_SPREADSHEET_ID}/edit` : '', ideaTab: settings.ideaTab || env.GOOGLE_IDEA_TAB || 'IDEA NAIL', criteriaTab: env.GOOGLE_IDEA_CRITERIA_TAB || 'Tiêu chí', folderUrl: settings.driveFolderUrl || (env.GOOGLE_DRIVE_FOLDER_ID ? `https://drive.google.com/drive/folders/${env.GOOGLE_DRIVE_FOLDER_ID}` : ''), writesEnabled: true },
+    rpa: { enabled: true, policy: 'always-on', targetPolicy: 'mapped-profiles', profileId: env.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID || '', host: env.SELLER_CENTER_LOCAL_READ_TEST_HOST || 'seller-us.tiktok.com', apiKeySaved: Boolean(env.ADSPOWER_LOCAL_API_KEY) }
   };
 }
 export async function saveSetupConfig({ root, env, state, origin, body }) {
@@ -65,30 +68,24 @@ export async function saveSetupConfig({ root, env, state, origin, body }) {
     next.GOOGLE_IDEAS_SPREADSHEET_ID = resource(s.ideasUrl || '', 'sheet');
     next.GOOGLE_DRIVE_FOLDER_ID = resource(s.folderUrl || '', 'folder');
     for (const [field, key, fallback] of [['orderTab','GOOGLE_ORDERS_TAB','#Order_T12'],['skuTab','GOOGLE_SKU_TAB','SKU'],['ideaTab','GOOGLE_IDEA_TAB','IDEA NAIL'],['criteriaTab','GOOGLE_IDEA_CRITERIA_TAB','Tiêu chí']]) next[key] = value(s[field] || fallback, 'Tên tab', 100);
-    next.GOOGLE_ORDER_WRITES_ENABLED = s.writesEnabled === true ? 'true' : 'false';
-    if (s.writesEnabled === true && !next.GOOGLE_ORDERS_SPREADSHEET_ID) throw invalid('Chọn Sheet đơn hàng trước khi bật ghi Sheet.');
+    next.GOOGLE_ORDER_WRITES_ENABLED = 'true';
+    if (!next.GOOGLE_ORDERS_SPREADSHEET_ID) throw invalid('Dán link Sheet đơn hàng trước khi lưu.');
   }
   if (body.rpa) {
     const r = body.rpa;
     const enabled = true;
     const profileId = value(r.profileId || '', 'Profile', 160);
-    const host = value(r.host || '', 'Tên miền Seller Center', 253).toLowerCase();
-    const reference = value(r.approvalReference || '', 'Tham chiếu cấp quyền', 400);
+    const host = value(r.host || env.SELLER_CENTER_LOCAL_READ_TEST_HOST || 'seller-us.tiktok.com', 'Tên miền Seller Center', 253).toLowerCase();
     const profile = state.adsPower?.profiles?.find(item => item.id === profileId);
     const shop = state.shops?.find(item => item.id === profile?.shopId && item.state !== 'removed');
     if (enabled && (!profile || !shop || profile.platform !== 'TikTok Shop' || String(profile.region).toUpperCase() !== String(shop.market).toUpperCase())) throw invalid('Chọn profile đã liên kết đúng shop TikTok và thị trường ở Profile & hàng đợi.');
     if (enabled && (!host.includes('.') || !host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) throw invalid('Chỉ nhập tên miền Seller Center, không kèm https:// hoặc đường dẫn.');
-    if (enabled && (r.approvalConfirmed !== true || !reference || /\b(sample|example|dummy|placeholder|fake|invalid)\b|not valid|not approved/i.test(reference))) throw invalid('Xác nhận quyền tự động hóa và điền tham chiếu cấp quyền thật cho shop này.');
     next.SELLER_CENTER_LOCAL_READ_TEST_ENABLED = String(enabled);
     next.SELLER_CENTER_PREVIEW_ENABLED = String(enabled);
     next.SELLER_CENTER_LOCAL_READ_TEST_PROFILE_ID = profileId;
     next.SELLER_CENTER_LOCAL_READ_TEST_SHOP_ID = shop?.id || '';
     next.SELLER_CENTER_LOCAL_READ_TEST_HOST = host;
     next.SELLER_CENTER_ALLOWED_HOSTS = host;
-    next.SELLER_CENTER_TIKTOK_WRITTEN_APPROVAL_CONFIRMED = String(r.approvalConfirmed === true);
-    next.SELLER_CENTER_TIKTOK_APPROVAL_REFERENCE = reference;
-    next.SELLER_CENTER_TIKTOK_APPROVED_SCOPES = enabled ? scope : '';
-    next.SELLER_CENTER_TIKTOK_APPROVED_TARGETS_JSON = enabled ? JSON.stringify([{ shopId: shop.id, profileId, market: shop.market, scopes: [scope] }]) : '[]';
     const apiKey = value(r.apiKey || '', 'AdsPower API key', 1000);
     if (apiKey) next.ADSPOWER_LOCAL_API_KEY = apiKey;
   }

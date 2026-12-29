@@ -75,7 +75,7 @@ test('local HTTP simulator sync, package, label, inbox, preview, and XLSX stay i
     assert.equal(initialState.integrations.sellerCenterUi.enabled, false);
     assert.equal(initialState.integrations.sellerCenterCapabilities.find(item => item.key === 'inbox_send').liveActionEnabled, false);
     assert.equal(initialState.integrations.sellerCenterPreview.ready, false);
-    assert.ok(initialState.integrations.sellerCenterPreview.reasons.length >= 3);
+    assert.ok(initialState.integrations.sellerCenterPreview.reasons.length >= 1);
     const initialOrderCount = initialState.orders.length;
     const liveSync = await fetch(`${base}/api/orders/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profileIds: ['profile-that-must-not-open'] }) });
     assert.equal(liveSync.status, 423);
