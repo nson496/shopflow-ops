@@ -2,6 +2,10 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.13
+
+- Profile & hàng đợi mở danh sách đơn bằng cùng thứ tự đã kiểm tra với Auto. Mã đơn hiện lặp trong một ô được tính một lần.
+
 ## Bản 0.2.12
 
 - Đọc SKU và số lượng của đơn có thêm trạng thái bên dưới giá, ví dụ đơn đã hủy.

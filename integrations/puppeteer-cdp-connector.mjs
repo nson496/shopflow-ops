@@ -113,14 +113,13 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
         matchingTabCount: matches.length,
         inspectedTabCount: Math.min(matches.length, 20),
         page: matches.length === 1 ? matches[0] : null,
-        openOrders: async ({ newestFirst = false } = {}) => {
+        openOrders: async () => {
           if (hosts.length !== 1 || !pathnameMatches('https://' + hosts[0] + '/order', paths, prefixes)) {
             throw safeError('SELLER_CENTER_PAGE_REQUIRED', 'Chưa có cấu hình trang Orders.');
           }
           const page = await browser.newPage();
           try {
-            const sort = newestFirst ? '6' : '1';
-            await page.goto('https://' + hosts[0] + '/order?selected_sort=' + sort + '&tab=all&view_mode=orders',
+            await page.goto('https://' + hosts[0] + '/order?selected_sort=1&tab=all&view_mode=orders',
               {waitUntil:'domcontentloaded',timeout:25000});
             await page.waitForSelector('table tbody tr', {timeout:18000});
             await page.waitForNetworkIdle?.({idleTime:450, timeout:3500}).catch(() => {});
@@ -151,13 +150,13 @@ export function createPuppeteerCdpConnector({ loadPuppeteer = () => import('pupp
     }
   }
 
-  async function connectDaily({ browserWSEndpoint, signal, newestFirst = false }) {
+  async function connectDaily({ browserWSEndpoint, signal }) {
     signal?.throwIfAborted();
     const inspected = await inspect({browserWSEndpoint});
     let page;
     try {
       signal?.throwIfAborted();
-      page = await inspected.openOrders({newestFirst});
+      page = await inspected.openOrders();
       signal?.throwIfAborted();
       let cleanup;
       const disconnect = () => {

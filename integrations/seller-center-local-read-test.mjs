@@ -45,7 +45,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
       const existing = await profileAdapter.inspectExistingBrowserSession(profileId);
       if (!existing.profileOpen) throw fail('ADSPOWER_PROFILE_NOT_OPEN', 'Mở đúng profile trong AdsPower trước khi thử đọc chi tiết đơn.');
       if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
-      const attached = freshOrders ? await connector.connectDaily({...existing,newestFirst:true}) : await connector.connect(existing);
+      const attached = freshOrders ? await connector.connectDaily(existing) : await connector.connect(existing);
       let disconnectError;
       try {
         const page = attached.page;
@@ -79,7 +79,7 @@ export function createSellerCenterLocalReadTest({ profileAdapter, connector, uiA
       if (!existing.endpointPresent || !existing.browserWSEndpoint) throw fail('ADSPOWER_CDP_ENDPOINT_MISSING', 'Profile đang mở nhưng AdsPower chưa trả CDP endpoint.');
       const connection = { ...existing, signal };
       const attached = pendingLabelIds || freshOrders
-        ? await connector.connectDaily({...connection,newestFirst:freshOrders && !pendingLabelIds})
+        ? await connector.connectDaily(connection)
         : await connector.connect(connection);
       let disconnectError;
       try {

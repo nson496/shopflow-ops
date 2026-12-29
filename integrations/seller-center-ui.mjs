@@ -23,7 +23,7 @@ const matchesRequestedStatus = (status, wanted) => {
 function orderIdFromSummaryCell(value) {
   // The Seller Center list combines its order ID and timestamp in one cell.
   // This strict fallback is for preview only; ambiguous cells must stop.
-  const ids = [...String(value || '').matchAll(/(?<!\d)\d{15,24}(?!\d)/g)].map(match => match[0]);
+  const ids = [...new Set([...String(value || '').matchAll(/(?<!\d)\d{15,24}(?!\d)/g)].map(match => match[0]))];
   if (ids.length !== 1) throw fail('SELLER_CENTER_ORDER_ID_AMBIGUOUS', 'Không đọc được duy nhất ID Order trong cột Order; dừng để kiểm tra giao diện.');
   return ids[0];
 }
