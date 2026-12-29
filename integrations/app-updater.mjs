@@ -39,7 +39,7 @@ function compatibleRuntime(current, remote, lock) {
 
 async function expandArchive(archivePath, destination) {
   if (process.platform !== 'win32') throw new Error('Cập nhật tại chỗ hiện cần PowerShell có sẵn trên Windows.');
-  const command = `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath ${psLiteral(archivePath)} -DestinationPath ${psLiteral(destination)} -Force`;
+  const command = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory(${psLiteral(archivePath)}, ${psLiteral(destination)})`;
   await new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
       cwd: path.dirname(archivePath), windowsHide: true, stdio: 'ignore'
