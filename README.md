@@ -2,6 +2,10 @@
 
 Ứng dụng Windows quản lý profile AdsPower và chạy luồng **kiểm tra đơn mới → Google Sheet → tải Label đã in → Google Drive**. App mở trong cửa sổ Windows riêng bằng WebView2; backend chỉ lắng nghe trên máy cục bộ.
 
+## Bản 0.2.17
+
+- Đọc danh sách Seller Center khi TikTok chuyển sang dạng thẻ không có header Order/Order status. Chỉ nhận thẻ có một mã đơn và một trạng thái rõ ràng, vẫn kiểm tra link đơn trước khi mở chi tiết.
+
 ## Bản 0.2.16
 
 - Preview Seller Center chỉ đọc trang Orders đang mở và không bắt người dùng chạy chẩn đoán lại chỉ vì lượt trước từng cần nhân viên xử lý.

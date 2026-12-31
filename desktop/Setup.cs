@@ -44,7 +44,7 @@ internal static class Setup
             string env = Path.Combine(root, "app", ".env");
             if (!File.Exists(env)) File.Copy(Path.Combine(root, "app", ".env.example"), env);
             stage = "tạo shortcut";
-            string exe = Path.Combine(root, "desktop", "0.2.16", "ShopFlow.exe");
+            string exe = Path.Combine(root, "desktop", "0.2.17", "ShopFlow.exe");
             if (!extractOnly) {
                 try { CreateShortcut(exe); }
                 catch (Exception shortcutError) { WriteLog("Shortcut: " + shortcutError); }

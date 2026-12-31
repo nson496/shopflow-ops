@@ -13,6 +13,41 @@ export function locateOrdersTable({ aliases, statusNames, limit = null }) {
   const roleRows = 'tr,[role="row"]';
   const own = (root, selector, ownerSelector) =>
     Array.from(root.querySelectorAll(selector)).filter(node => node.closest(ownerSelector) === root && visible(node));
+  const locateOrderCards = () => {
+    const acceptedStatuses = new Set(statusNames.map(normalize));
+    const idPattern = /(?<!\d)\d{15,24}(?!\d)/g;
+    const elements = Array.from(document.querySelectorAll('body *')).filter(visible);
+    const rows = new Map();
+    for (const leaf of elements) {
+      if (leaf.children.length || !/(?<!\d)\d{15,24}(?!\d)/.test(label(leaf))) continue;
+      const leafIds = [...String(label(leaf)).matchAll(idPattern)].map(match => match[0]);
+      if (new Set(leafIds).size !== 1) continue;
+      const orderId = leafIds[0];
+      let selected = null;
+      for (let root = leaf; root && root !== document.body; root = root.parentElement) {
+        if (!visible(root)) continue;
+        const text = String(label(root)).trim();
+        const uniqueIds = [...new Set([...text.matchAll(idPattern)].map(match => match[0]))];
+        if (uniqueIds.length !== 1 || uniqueIds[0] !== orderId) continue;
+        const statuses = [...new Set(text.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+          .filter(value => acceptedStatuses.has(normalize(value))))];
+        if (statuses.length !== 1) continue;
+        const statusElement = [root, ...root.querySelectorAll('*')].find(node => visible(node) && normalize(label(node)) === normalize(statuses[0])) || root;
+        const dateMatch = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?/i);
+        const placedAt = dateMatch ? `${dateMatch[3]}-${dateMatch[1].padStart(2, '0')}-${dateMatch[2].padStart(2, '0')}` : '';
+        const trackingMatches = [...text.matchAll(/\bUSPS[\s,]+(\d{22})(?![\d.…])/gi)].map(match => match[1]);
+        selected = {
+          row: root, cells: [leaf.closest('a,[role="link"]') || leaf, statusElement], orderId, status: statuses[0], placedAt,
+          tracking: [...new Set(trackingMatches)].length === 1 ? trackingMatches[0] : '',
+          labelAvailable: /\b(?:print documents|shipping label)\b/i.test(text)
+        };
+        break;
+      }
+      if (selected) rows.set(orderId, selected);
+      if (Number.isFinite(limit) && rows.size >= limit) break;
+    }
+    return [...rows.values()];
+  };
 
   const tables = Array.from(document.querySelectorAll(tablesSelector)).filter(visible).map(node => {
     const rows = own(node, roleRows, tablesSelector);
@@ -71,6 +106,17 @@ export function locateOrdersTable({ aliases, statusNames, limit = null }) {
   }
   // Allow the existing zero-orders verifier to check the empty table afterwards.
   if (!choices.length && empty.length === 1) return { info: empty[0], rows: [] };
+  // TikTok can render Manage orders as responsive order cards instead of a
+  // semantic table. Each card groups an Order ID and a standalone status,
+  // but has no column headers to match. Read only those two verified fields
+  // plus non-sensitive operational metadata from the smallest unique card.
+  if (!choices.length && !empty.length && tables.every(table => !table.headerCandidates.length)) {
+    const cardRows = locateOrderCards();
+    if (cardRows.length) return {
+      info: { cardRows: true, headers: ['Order', 'Order status'], indexes: { orderId: 0, status: 1 }, tableCount: tables.length },
+      rows: cardRows
+    };
+  }
   return {
     info: {
       problem: choices.length > 1 ? 'ambiguous' : 'missing',

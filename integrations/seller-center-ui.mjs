@@ -515,6 +515,34 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       if (info.problem) return { problem: info };
       const rowList = await ref.getProperty('rows');
       try {
+        if (info.cardRows) {
+          const values = [];
+          const matching = [];
+          for (const entry of (await rowList.getProperties()).values()) {
+            const value = {};
+            for (const field of ['orderId', 'status', 'placedAt', 'tracking', 'labelAvailable']) {
+              value[field] = await (await entry.getProperty(field)).jsonValue();
+            }
+            const row = (await entry.getProperty('row')).asElement();
+            const cellArray = await entry.getProperty('cells');
+            const cells = [];
+            try {
+              for (const handle of (await cellArray.getProperties()).values()) {
+                const element = handle.asElement();
+                cells.push({
+                  innerText: () => element.evaluate(node => String(node.innerText || node.textContent || '')),
+                  elementHandle: async () => element,
+                  getByRole: (role, options) => puppeteerRoleLocator(element, role, options, true)
+                });
+                await handle.dispose();
+              }
+            } finally { await cellArray.dispose(); }
+            values.push(value);
+            matching.push({ cells: { nth: index => cells[index] }, rowHandle: row });
+            await entry.dispose();
+          }
+          return { cardRows: { values, matching }, headers: info.headers, indexes: info.indexes };
+        }
         const matching = [];
         for (const entry of (await rowList.getProperties()).values()) {
           const row = (await entry.getProperty('row')).asElement();
@@ -560,9 +588,13 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
       for (let attempt = 0; attempt < 3; attempt++) {
         try { structure = await structuralOrderRows(page, rowLimit); }
         catch (error) { accessibleError ??= error; }
+      if (structure?.cardRows?.values?.length) break;
         if (structure && !structure.problem && structure.matching.length) { layout = structure; break; }
         if (structure?.problem?.problem === 'ambiguous') break;
         if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400));
+      }
+      if (structure?.cardRows?.values?.length) {
+        return { ...structure.cardRows, indexes: structure.indexes, headers: structure.headers };
       }
       if (structure?.problem) {
         const { tableCount, matchedHeaders, matchedBodies } = structure.problem;
@@ -778,7 +810,11 @@ export function createSellerCenterUiAdapter({ authorizationVerified = false, loc
     const cellHandle = typeof cell?.elementHandle === 'function' ? await cell.elementHandle() : null;
     if (!cellHandle || typeof cellHandle.$$ !== 'function') throw fail('SELLER_CENTER_ORDER_DETAIL_LINK_NOT_FOUND', 'Không đọc được liên kết trong ô Order; không bấm hàng theo phỏng đoán.');
     let links;
-    try { links = await cellHandle.$$('a,[role="link"]'); }
+    try {
+      links = await cellHandle.$$('a,[role="link"]');
+      if (typeof cellHandle.evaluate === 'function'
+        && await cellHandle.evaluate(element => element.matches('a,[role="link"]'))) links.unshift(cellHandle);
+    }
     catch { throw fail('SELLER_CENTER_ORDER_DETAIL_LINK_NOT_FOUND', 'Không đọc được liên kết Order theo role; không bấm hàng theo phỏng đoán.'); }
     const candidates = [];
     for (const link of links) {
